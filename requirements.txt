@@ -1,4 +1,4 @@
 # Gen Astra AI runtime dependencies
-streamlit>=1.42.0,<2.0
+streamlit[auth]>=1.42.0,<2.0
 groq>=0.4.0
 reportlab>=4.0.0
