@@ -160,7 +160,7 @@ def show_main_content():
                 st.error("File exceeds the 64 KB upload limit.")
             else:
                 file_bytes = uploaded_file.getvalue()
-                upload_fingerprint = hashlib.sha256(uploaded_file.name.encode("utf-8") + b"\\0" + file_bytes).hexdigest()
+                upload_fingerprint = hashlib.sha256(uploaded_file.name.encode("utf-8") + b"::" + file_bytes).hexdigest()
                 if st.session_state.get("_loaded_upload_fingerprint") != upload_fingerprint:
                     code = file_bytes.decode("utf-8")
                     if len(code) > 20_000:
