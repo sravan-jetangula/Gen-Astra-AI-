@@ -116,6 +116,11 @@ class CodeExecutor:
             source = self._write_source(root, code, language)
             if not source:
                 return self._failure("Java source must declare a public class.")
+            # Docker runs as uid 65534; the bind-mounted source directory must be traversable.
+            try:
+                root.chmod(0o755)
+            except OSError:
+                pass
             cid_file = root / "container.cid"
             docker_cmd = [
                 "docker", "run", "--rm", "--init", "--pull=never",
@@ -127,7 +132,8 @@ class CodeExecutor:
                 "--read-only", "--cap-drop", "ALL",
                 "--security-opt", "no-new-privileges",
                 "--user", "65534:65534",
-                "--tmpfs", "/tmp:rw,nosuid,nodev,size=32m",
+                "--tmpfs", "/tmp:rw,nosuid,nodev,size=32m,uid=65534,gid=65534,mode=1777",
+                "--env", "HOME=/tmp",
                 "--mount", f"type=bind,src={temp_dir},dst=/workspace,readonly",
                 "--workdir", "/tmp", IMAGE, *self._command(language, source),
             ]
