@@ -6,6 +6,7 @@ Main application interface with all features
 import streamlit as st
 import tempfile
 import os
+import hashlib
 from datetime import datetime
 
 from services.groq_service import get_groq_service
@@ -89,8 +90,12 @@ def show_history_sidebar():
 
             for record in history:
                 with st.container():
-                    timestamp = datetime.fromisoformat(record.get('created_at') or record.get('timestamp'))
-                    time_str = timestamp.strftime("%b %d, %I:%M %p")
+                    raw_timestamp = record.get('created_at') or record.get('timestamp')
+                    try:
+                        timestamp = datetime.fromisoformat(str(raw_timestamp)) if raw_timestamp else None
+                    except (TypeError, ValueError):
+                        timestamp = None
+                    time_str = timestamp.strftime("%b %d, %I:%M %p") if timestamp else "Date unavailable"
 
                     lang_icon = get_language_icon(record['language'])
                     filename = record['filename'] or 'Untitled'
@@ -116,7 +121,10 @@ def load_history_item(record):
     """Load a history item into the current session"""
 
     st.session_state.current_code = record['original_code']
+    # Keep the keyed Streamlit editor synchronized when restoring a saved review.
+    st.session_state.code_editor = record['original_code']
     st.session_state.current_language = record['language']
+    st.session_state.manual_language_input = record['language']
     st.session_state.current_filename = record['filename']
 
     if record.get('errors'):
@@ -145,14 +153,18 @@ def show_main_content():
 
     if uploaded_file:
         try:
-            code = uploaded_file.read().decode('utf-8')
-            language = detect_language(uploaded_file.name, code)
-
-            st.session_state.current_code = code
-            st.session_state.current_language = language
-            st.session_state.current_filename = uploaded_file.name
-
-            st.success(f"✅ Loaded {uploaded_file.name} ({get_language_display_name(language)})")
+            file_bytes = uploaded_file.getvalue()
+            upload_fingerprint = hashlib.sha256(file_bytes).hexdigest()
+            if st.session_state.get("_loaded_upload_fingerprint") != upload_fingerprint:
+                code = file_bytes.decode('utf-8')
+                language = detect_language(uploaded_file.name, code)
+                st.session_state.current_code = code
+                st.session_state.code_editor = code
+                st.session_state.current_language = language
+                st.session_state.manual_language_input = language
+                st.session_state.current_filename = uploaded_file.name
+                st.session_state._loaded_upload_fingerprint = upload_fingerprint
+                st.success(f"✅ Loaded {uploaded_file.name} ({get_language_display_name(language)})")
         except Exception as e:
             st.error(f"Error reading file: {str(e)}")
 
@@ -170,7 +182,7 @@ def show_main_content():
             key="manual_language_input"
         )
         if manual_lang and manual_lang != st.session_state.current_language:
-            st.session_state.current_language = manual_lang.lower()
+            st.session_state.current_language = manual_lang.strip().lower()
 
     with col_file:
         if st.session_state.current_filename:
@@ -184,17 +196,20 @@ def show_main_content():
     lang_display = get_language_display_name(st.session_state.current_language)
     st.markdown(f"**Current Language:** {get_language_icon(st.session_state.current_language)} {lang_display}")
 
+    if "manual_language_input" not in st.session_state:
+        st.session_state.manual_language_input = st.session_state.current_language
+    if "code_editor" not in st.session_state:
+        st.session_state.code_editor = st.session_state.current_code
+
     code = st.text_area(
         "Enter or edit code:",
-        value=st.session_state.current_code,
         height=300,
         max_chars=20000,
         key="code_editor",
         help="Paste or type your code here"
     )
 
-    if code != st.session_state.current_code:
-        st.session_state.current_code = code
+    st.session_state.current_code = code
 
     # Action Buttons
     col1, col2, col3 = st.columns(3)
