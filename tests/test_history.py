@@ -20,8 +20,11 @@ class HistoryOwnershipTests(unittest.TestCase):
             filename="main.py",
             language="python",
             original_code="print('hello')",
+            intent_analysis={"purpose": "Print a greeting"},
         )
-        self.assertIsNotNone(self.history.get_review_by_id(review_id, "user-a"))
+        saved = self.history.get_review_by_id(review_id, "user-a")
+        self.assertIsNotNone(saved)
+        self.assertEqual(saved["intent_analysis"]["purpose"], "Print a greeting")
         self.assertIsNone(self.history.get_review_by_id(review_id, "user-b"))
 
     def test_history_is_scoped_to_user(self):
