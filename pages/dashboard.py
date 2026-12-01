@@ -89,7 +89,7 @@ def show_history_sidebar():
 
             for record in history:
                 with st.container():
-                    timestamp = datetime.fromisoformat(record['timestamp'])
+                    timestamp = datetime.fromisoformat(record.get('created_at') or record.get('timestamp'))
                     time_str = timestamp.strftime("%b %d, %I:%M %p")
 
                     lang_icon = get_language_icon(record['language'])
@@ -188,6 +188,7 @@ def show_main_content():
         "Enter or edit code:",
         value=st.session_state.current_code,
         height=300,
+        max_chars=20000,
         key="code_editor",
         help="Paste or type your code here"
     )
@@ -210,6 +211,8 @@ def show_main_content():
     if analyze_button:
         if not code.strip():
             st.warning("Please enter some code first")
+        elif len(code) > 20000:
+            st.error("Code exceeds the 20,000-character AI review limit.")
         else:
             perform_analysis(code, st.session_state.current_language)
 
@@ -247,9 +250,13 @@ def perform_analysis(code: str, language: str):
         return
 
     with st.spinner("🔍 Analyzing code with AI..."):
-        intent = groq_service.analyze_code_intent(code, language)
-        errors = groq_service.detect_errors(code, language)
-        optimized = groq_service.optimize_code(code, language)
+        try:
+            intent = groq_service.analyze_code_intent(code, language)
+            errors = groq_service.detect_errors(code, language)
+            optimized = groq_service.optimize_code(code, language)
+        except ValueError as exc:
+            st.error(str(exc))
+            return
 
         st.session_state.analysis_result = {
             'intent': intent,
@@ -315,14 +322,15 @@ def display_analysis_results():
             total_errors = (
                 len(errors.get('syntax_errors', [])) +
                 len(errors.get('logical_errors', [])) +
-                len(errors.get('runtime_errors', []))
+                len(errors.get('runtime_errors', [])) +
+                len(errors.get('security_issues', []))
             )
             if total_errors == 0:
                 st.success("✅ No errors detected! Code looks good.")
             else:
                 st.warning(f"⚠️ Found {total_errors} issue(s)")
 
-                for err_type in ['syntax_errors', 'logical_errors', 'runtime_errors']:
+                for err_type in ['syntax_errors', 'logical_errors', 'runtime_errors', 'security_issues']:
                     if errors.get(err_type):
                         st.markdown(f"#### {err_type.replace('_', ' ').title()}")
                         for err in errors[err_type]:
