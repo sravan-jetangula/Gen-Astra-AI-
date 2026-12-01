@@ -275,6 +275,10 @@ def perform_analysis(code: str, language: str):
             st.error(str(exc))
             return
 
+        if intent is None and errors is None and optimized is None:
+            st.error(groq_service.last_error or "The AI provider returned no usable analysis.")
+            return
+
         st.session_state.analysis_result = {
             'intent': intent,
             'errors': errors,
@@ -299,7 +303,17 @@ def perform_analysis(code: str, language: str):
         except Exception as e:
             st.warning(f"Could not save to history: {str(e)}")
 
-        st.success("✅ Analysis complete!")
+        failed_sections = [
+            name for name, value in (
+                ("intent analysis", intent),
+                ("issue detection", errors),
+                ("optimization", optimized),
+            ) if value is None
+        ]
+        if failed_sections:
+            st.warning("Partial analysis completed. Unavailable sections: " + ", ".join(failed_sections))
+        else:
+            st.success("Analysis completed. Review the suggestions before applying changes.")
         st.rerun()
 
 
