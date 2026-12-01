@@ -130,8 +130,17 @@ def load_history_item(record):
     st.session_state.manual_language_input = record['language']
     st.session_state.current_filename = record['filename']
 
-    if record.get('errors'):
-        st.session_state.analysis_result = {'errors': record['errors']}
+    st.session_state.analysis_result = {
+        "intent": record.get("intent_analysis"),
+        "errors": record.get("errors"),
+        "optimized": (
+            {
+                "code": record["optimized_code"],
+                "explanation": "Loaded from your saved review.",
+            }
+            if record.get("optimized_code") else None
+        ),
+    }
 
     if record.get('optimized_code'):
         st.session_state.optimized_code = record['optimized_code']
@@ -306,6 +315,7 @@ def perform_analysis(code: str, language: str):
                 language=language,
                 original_code=code,
                 review_summary=groq_service.generate_review_summary(intent, errors, optimized),
+                intent_analysis=intent,
                 errors=errors,
                 optimized_code=optimized.get('code') if isinstance(optimized, dict) else None
             )
