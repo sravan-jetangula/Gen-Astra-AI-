@@ -86,7 +86,7 @@ If Docker is missing or the image is unavailable, execution fails closed. Submit
 | Variable | Purpose |
 |---|---|
 | `GROQ_API_KEY` | Groq API key; store in environment/deployment secrets |
-| `GROQ_MODEL` | Optional model override; defaults to `llama-3.3-70b-versatile` |
+| `GROQ_MODEL` | Optional model override; defaults to `openai/gpt-oss-120b` |
 | `GENASTRA_SANDBOX_IMAGE` | Optional Docker image tag |
 | `GENASTRA_DEMO_AUTH` | Set to `true` only for local non-sensitive demos |
 
