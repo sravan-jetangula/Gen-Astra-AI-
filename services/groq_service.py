@@ -17,6 +17,11 @@ class GroqAIService:
             except Exception: api_key = None
         self.model = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
         self.client = None
+        self.last_error = None
+        if not api_key:
+            self.last_error = "GROQ_API_KEY is not configured."
+        elif Groq is None:
+            self.last_error = "The Groq SDK is not installed."
         if api_key and Groq:
             try: self.client = Groq(api_key=api_key, timeout=30, max_retries=2)
             except Exception: logger.exception("Unable to initialize Groq client")
@@ -26,7 +31,9 @@ class GroqAIService:
         if len(code) > MAX_CODE_CHARS: raise ValueError(f"Source code exceeds the {MAX_CODE_CHARS:,}-character limit.")
         return code
     def _make_api_call(self, messages: List[Dict], temperature: float = 0.2, max_tokens: int = 2000, json_mode: bool = False) -> Optional[str]:
-        if not self.client: return None
+        if not self.client:
+            self.last_error = self.last_error or "Groq client is not configured."
+            return None
         try:
             args = dict(model=self.model, messages=messages, temperature=temperature, max_tokens=max_tokens, top_p=0.9, stream=False)
             if json_mode: args["response_format"] = {"type": "json_object"}
@@ -35,6 +42,10 @@ class GroqAIService:
             return value.strip() if value else None
         except Exception:
             logger.exception("Groq request failed")
+            self.last_error = (
+                "Groq request failed. Verify the API key, model access, account quota "
+                "and network connection."
+            )
             return None
     @staticmethod
     def _parse_json(raw: Optional[str]) -> Optional[Dict]:
