@@ -24,7 +24,7 @@ if 'current_code' not in st.session_state:
     st.session_state.current_code = ""
 
 if 'current_language' not in st.session_state:
-    st.session_state.current_language = ""
+    st.session_state.current_language = "python"
 
 if 'current_filename' not in st.session_state:
     st.session_state.current_filename = ""
