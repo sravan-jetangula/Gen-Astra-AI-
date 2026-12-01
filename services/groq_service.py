@@ -35,8 +35,18 @@ class GroqAIService:
             self.last_error = self.last_error or "Groq client is not configured."
             return None
         try:
-            args = dict(model=self.model, messages=messages, temperature=temperature, max_tokens=max_tokens, top_p=0.9, stream=False)
-            if json_mode: args["response_format"] = {"type": "json_object"}
+            args = dict(
+                model=self.model,
+                messages=messages,
+                temperature=temperature,
+                max_completion_tokens=max_tokens,
+                top_p=0.9,
+                stream=False,
+            )
+            if json_mode:
+                args["response_format"] = {"type": "json_object"}
+                if self.model.startswith("openai/gpt-oss-"):
+                    args["reasoning_format"] = "hidden"
             response = self.client.chat.completions.create(**args)
             value = response.choices[0].message.content
             return value.strip() if value else None
