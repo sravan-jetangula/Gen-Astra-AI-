@@ -1,93 +1,234 @@
-"""Docker-isolated code execution. No host-process fallback is permitted."""
+"""Docker-isolated execution with bounded I/O and fail-closed behavior.
+
+This is suitable for a local single-host demo. Public multi-tenant execution
+should run behind a dedicated sandbox service or disposable microVMs.
+"""
 from __future__ import annotations
-import os, re, shutil, subprocess, tempfile
+
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import threading
 from pathlib import Path
-from typing import Dict
+from typing import Dict, List
+
 
 SUPPORTED = {"python", "java", "c", "cpp", "c++", "javascript", "js"}
-MAX_CODE_BYTES, MAX_INPUT_BYTES, MAX_OUTPUT_BYTES = 65536, 16384, 10000
+MAX_CODE_BYTES = 65_536
+MAX_INPUT_BYTES = 16_384
+MAX_OUTPUT_BYTES = 10_000
 IMAGE = os.getenv("GENASTRA_SANDBOX_IMAGE", "gen-astra-sandbox:latest")
 
+
 class CodeExecutor:
-    """Execute snippets in ephemeral resource-limited Docker containers."""
+    """Run untrusted snippets in short-lived, resource-limited containers."""
+
     def __init__(self, timeout: int = 5):
         self.timeout = max(1, min(int(timeout), 15))
         self.max_output_size = MAX_OUTPUT_BYTES
 
-    def _failure(self, message: str, returncode: int = -1) -> Dict:
-        return {"success": False, "output": "", "error": message[:MAX_OUTPUT_BYTES],
-                "returncode": returncode, "sandbox": "docker"}
+    @staticmethod
+    def _failure(message: str, returncode: int = -1) -> Dict:
+        return {
+            "success": False,
+            "output": "",
+            "error": str(message)[:MAX_OUTPUT_BYTES],
+            "returncode": returncode,
+            "sandbox": "docker",
+        }
+
+    @staticmethod
+    def _reader(pipe, chunks: List[bytes]):
+        size = 0
+        try:
+            while True:
+                chunk = pipe.read(4096)
+                if not chunk:
+                    break
+                remaining = MAX_OUTPUT_BYTES - size
+                if remaining > 0:
+                    kept = chunk[:remaining]
+                    chunks.append(kept)
+                    size += len(kept)
+        finally:
+            pipe.close()
+
+    @staticmethod
+    def _write_input(pipe, value: bytes):
+        try:
+            if value:
+                pipe.write(value)
+                pipe.flush()
+        except (BrokenPipeError, OSError):
+            pass
+        finally:
+            try:
+                pipe.close()
+            except OSError:
+                pass
+
+    @staticmethod
+    def _stop_container(cid_file: Path):
+        try:
+            container_id = cid_file.read_text(encoding="utf-8").strip()
+        except (OSError, UnicodeError):
+            return
+        if not container_id:
+            return
+        for action in ("kill", "rm",):
+            try:
+                subprocess.run(
+                    ["docker", action, "-f", container_id] if action == "rm"
+                    else ["docker", action, container_id],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=3,
+                    check=False,
+                    env=os.environ.copy(),
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                pass
 
     def run(self, code: str, language: str, user_input: str = "") -> Dict:
         language = (language or "").strip().lower()
         language = {"c++": "cpp", "js": "javascript"}.get(language, language)
-        if language not in SUPPORTED:
-            return self._failure(f"Unsupported language: {language}")
+        if language not in {"python", "java", "c", "cpp", "javascript"}:
+            return self._failure(f"Unsupported language: {language or 'not specified'}")
         if not isinstance(code, str) or not code.strip():
             return self._failure("Please provide non-empty source code.")
         if len(code.encode("utf-8")) > MAX_CODE_BYTES:
             return self._failure("Source code exceeds the 64 KB limit.")
-        if len((user_input or "").encode("utf-8")) > MAX_INPUT_BYTES:
+        if not isinstance(user_input, str):
+            return self._failure("Program input must be text.")
+        if len(user_input.encode("utf-8")) > MAX_INPUT_BYTES:
             return self._failure("Program input exceeds the 16 KB limit.")
         if not shutil.which("docker"):
-            return self._failure("Secure execution is unavailable: Docker CLI is not installed. Code was not executed on the application host.")
+            return self._failure(
+                "Secure execution is unavailable: Docker CLI is not installed. "
+                "Code was not executed on the application host."
+            )
 
         with tempfile.TemporaryDirectory(prefix="genastra-") as temp_dir:
-            source = self._write_source(Path(temp_dir), code, language)
+            root = Path(temp_dir)
+            source = self._write_source(root, code, language)
             if not source:
                 return self._failure("Java source must declare a public class.")
-            command = self._command(language, source)
+            cid_file = root / "container.cid"
             docker_cmd = [
-                "docker", "run", "--rm", "-i", "--network", "none",
-                "--memory", "128m", "--memory-swap", "128m", "--cpus", "0.5",
-                "--pids-limit", "64", "--read-only", "--cap-drop", "ALL",
-                "--security-opt", "no-new-privileges", "--user", "65534:65534",
+                "docker", "run", "--rm", "--init", "--pull=never",
+                "--cidfile", str(cid_file), "-i",
+                "--network", "none",
+                "--memory", "128m", "--memory-swap", "128m",
+                "--cpus", "0.5", "--pids-limit", "64",
+                "--ulimit", "nofile=64:64",
+                "--read-only", "--cap-drop", "ALL",
+                "--security-opt", "no-new-privileges",
+                "--user", "65534:65534",
                 "--tmpfs", "/tmp:rw,nosuid,nodev,size=32m",
                 "--mount", f"type=bind,src={temp_dir},dst=/workspace,readonly",
-                "--workdir", "/tmp", IMAGE, *command
+                "--workdir", "/tmp", IMAGE, *self._command(language, source),
             ]
+            process = None
+            stdout_chunks: List[bytes] = []
+            stderr_chunks: List[bytes] = []
+            threads = []
             try:
-                result = subprocess.run(docker_cmd, input=user_input or "", capture_output=True,
-                    text=True, timeout=self.timeout, check=False,
-                    env={key: value for key, value in os.environ.items()
-                         if key.upper() in {"PATH", "HOME", "USERPROFILE", "SYSTEMROOT",
-                                            "WINDIR", "TEMP", "TMP", "DOCKER_CONFIG",
-                                            "DOCKER_HOST", "DOCKER_CONTEXT"}})
-                return {"success": result.returncode == 0,
-                    "output": (result.stdout or "")[:MAX_OUTPUT_BYTES],
-                    "error": (result.stderr or "")[:MAX_OUTPUT_BYTES],
-                    "returncode": result.returncode, "sandbox": "docker"}
+                process = subprocess.Popen(
+                    docker_cmd,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    env=os.environ.copy(),
+                )
+                threads = [
+                    threading.Thread(target=self._reader, args=(process.stdout, stdout_chunks), daemon=True),
+                    threading.Thread(target=self._reader, args=(process.stderr, stderr_chunks), daemon=True),
+                    threading.Thread(
+                        target=self._write_input,
+                        args=(process.stdin, (user_input or "").encode("utf-8")),
+                        daemon=True,
+                    ),
+                ]
+                for thread in threads:
+                    thread.start()
+                returncode = process.wait(timeout=self.timeout)
+                for thread in threads:
+                    thread.join(timeout=1)
+                stdout = b"".join(stdout_chunks).decode("utf-8", errors="replace")
+                stderr = b"".join(stderr_chunks).decode("utf-8", errors="replace")
+                if len(stdout_chunks) and sum(map(len, stdout_chunks)) >= MAX_OUTPUT_BYTES:
+                    stdout += "\n[stdout truncated at 10 KB]"
+                if sum(map(len, stderr_chunks)) >= MAX_OUTPUT_BYTES:
+                    stderr += "\n[stderr truncated at 10 KB]"
+                return {
+                    "success": returncode == 0,
+                    "output": stdout,
+                    "error": stderr,
+                    "returncode": returncode,
+                    "sandbox": "docker",
+                }
             except subprocess.TimeoutExpired:
+                if process and process.poll() is None:
+                    process.kill()
+                    try:
+                        process.wait(timeout=2)
+                    except subprocess.TimeoutExpired:
+                        pass
+                self._stop_container(cid_file)
                 return self._failure(f"Execution timed out after {self.timeout} seconds.")
             except OSError:
-                return self._failure("Docker could not be started. Check daemon availability.")
+                if process and process.poll() is None:
+                    process.kill()
+                self._stop_container(cid_file)
+                return self._failure("Docker could not be started. Check Docker Desktop and daemon availability.")
+            finally:
+                for thread in threads:
+                    thread.join(timeout=0.2)
 
-    def _write_source(self, directory: Path, code: str, language: str):
+    @staticmethod
+    def _write_source(directory: Path, code: str, language: str):
         if language == "java":
             match = re.search(r"\bpublic\s+class\s+([A-Za-z_$][\w$]*)", code)
             if not match:
                 return None
             filename = match.group(1) + ".java"
         else:
-            filename = {"python": "main.py", "javascript": "main.js",
-                        "c": "main.c", "cpp": "main.cpp"}[language]
+            filename = {
+                "python": "main.py",
+                "javascript": "main.js",
+                "c": "main.c",
+                "cpp": "main.cpp",
+            }[language]
         path = directory / filename
         path.write_text(code, encoding="utf-8")
         path.chmod(0o644)
         return filename
 
-    def _command(self, language: str, source: str):
-        if language == "python": return ["python", "-I", f"/workspace/{source}"]
-        if language == "javascript": return ["node", f"/workspace/{source}"]
-        if language == "java": return ["sh", "-lc", f"javac -d /tmp /workspace/{source} && java -cp /tmp {source[:-5]}"]
-        if language == "c": return ["sh", "-lc", f"gcc -std=c11 -O2 /workspace/{source} -o /tmp/program && /tmp/program"]
+    @staticmethod
+    def _command(language: str, source: str):
+        if language == "python":
+            return ["python", "-I", f"/workspace/{source}"]
+        if language == "javascript":
+            return ["node", f"/workspace/{source}"]
+        if language == "java":
+            return ["sh", "-lc", f"javac -d /tmp /workspace/{source} && java -cp /tmp {source[:-5]}"]
+        if language == "c":
+            return ["sh", "-lc", f"gcc -std=c11 -O2 /workspace/{source} -o /tmp/program && /tmp/program"]
         return ["sh", "-lc", f"g++ -std=c++17 -O2 /workspace/{source} -o /tmp/program && /tmp/program"]
 
     def execute(self, code: str, language: str, user_input: str = "") -> Dict:
+        """Backward-compatible alias used by the Streamlit dashboard."""
         return self.run(code, language, user_input)
 
+
 _executor = None
+
+
 def get_executor() -> CodeExecutor:
     global _executor
-    if _executor is None: _executor = CodeExecutor()
+    if _executor is None:
+        _executor = CodeExecutor()
     return _executor
