@@ -1,398 +1,91 @@
-"""
-Secure Code Execution Engine
-Sandboxed execution for Python, Java, C++, C, and JavaScript
-"""
-
-import subprocess
-import tempfile
-import os
-import sys
+"""Docker-isolated code execution. No host-process fallback is permitted."""
+from __future__ import annotations
+import os, re, shutil, subprocess, tempfile
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Dict
+
+SUPPORTED = {"python", "java", "c", "cpp", "c++", "javascript", "js"}
+MAX_CODE_BYTES, MAX_INPUT_BYTES, MAX_OUTPUT_BYTES = 65536, 16384, 10000
+IMAGE = os.getenv("GENASTRA_SANDBOX_IMAGE", "gen-astra-sandbox:latest")
 
 class CodeExecutor:
-    """Secure, sandboxed code execution engine"""
-    
+    """Execute snippets in ephemeral resource-limited Docker containers."""
     def __init__(self, timeout: int = 5):
-        """
-        Initialize executor
-        
-        Args:
-            timeout: Maximum execution time in seconds
-        """
-        self.timeout = timeout
-        self.max_output_size = 10000  # Max output characters
-    
-    def execute_python(self, code: str, user_input: str = "") -> Dict:
-        """Execute Python code in sandboxed environment"""
-        
-        try:
-            with tempfile.NamedTemporaryFile(mode='w', suffix='.py', delete=False) as f:
-                f.write(code)
-                temp_file = f.name
-            
-            try:
-                # Execute in subprocess with timeout
-                result = subprocess.run(
-                    [sys.executable, temp_file],
-                    input=user_input,
-                    capture_output=True,
-                    text=True,
-                    timeout=self.timeout,
-                    env={'PYTHONDONTWRITEBYTECODE': '1'}
-                )
-                
-                return {
-                    'success': result.returncode == 0,
-                    'output': result.stdout[:self.max_output_size],
-                    'error': result.stderr[:self.max_output_size],
-                    'returncode': result.returncode
-                }
-                
-            finally:
-                # Clean up temp file
-                try:
-                    os.unlink(temp_file)
-                except:
-                    pass
-                    
-        except subprocess.TimeoutExpired:
-            return {
-                'success': False,
-                'output': '',
-                'error': f'Execution timeout ({self.timeout}s exceeded)',
-                'returncode': -1
-            }
-        except Exception as e:
-            return {
-                'success': False,
-                'output': '',
-                'error': f'Execution error: {str(e)}',
-                'returncode': -1
-            }
-    
-    def execute_java(self, code: str, user_input: str = "") -> Dict:
-        """Execute Java code"""
-        
-        try:
-            # Extract class name from code
-            class_name = self._extract_java_class_name(code)
-            if not class_name:
-                return {
-                    'success': False,
-                    'output': '',
-                    'error': 'Could not find public class name in code',
-                    'returncode': -1
-                }
-            
-            # Create temp directory
-            with tempfile.TemporaryDirectory() as temp_dir:
-                java_file = os.path.join(temp_dir, f'{class_name}.java')
-                class_file = os.path.join(temp_dir, f'{class_name}.class')
-                
-                # Write code to file
-                with open(java_file, 'w') as f:
-                    f.write(code)
-                
-                # Compile
-                compile_result = subprocess.run(
-                    ['javac', java_file],
-                    capture_output=True,
-                    text=True,
-                    timeout=self.timeout
-                )
-                
-                if compile_result.returncode != 0:
-                    return {
-                        'success': False,
-                        'output': '',
-                        'error': f'Compilation error:\n{compile_result.stderr[:self.max_output_size]}',
-                        'returncode': compile_result.returncode
-                    }
-                
-                # Execute
-                run_result = subprocess.run(
-                    ['java', '-cp', temp_dir, class_name],
-                    input=user_input,
-                    capture_output=True,
-                    text=True,
-                    timeout=self.timeout
-                )
-                
-                return {
-                    'success': run_result.returncode == 0,
-                    'output': run_result.stdout[:self.max_output_size],
-                    'error': run_result.stderr[:self.max_output_size],
-                    'returncode': run_result.returncode
-                }
-                
-        except subprocess.TimeoutExpired:
-            return {
-                'success': False,
-                'output': '',
-                'error': f'Execution timeout ({self.timeout}s exceeded)',
-                'returncode': -1
-            }
-        except FileNotFoundError:
-            return {
-                'success': False,
-                'output': '',
-                'error': 'Java compiler (javac) not found. Please install Java JDK.',
-                'returncode': -1
-            }
-        except Exception as e:
-            return {
-                'success': False,
-                'output': '',
-                'error': f'Execution error: {str(e)}',
-                'returncode': -1
-            }
-    
-    def execute_cpp(self, code: str, user_input: str = "") -> Dict:
-        """Execute C++ code"""
-        
-        try:
-            with tempfile.TemporaryDirectory() as temp_dir:
-                source_file = os.path.join(temp_dir, 'program.cpp')
-                exec_file = os.path.join(temp_dir, 'program')
-                
-                # Write code
-                with open(source_file, 'w') as f:
-                    f.write(code)
-                
-                # Compile
-                compile_result = subprocess.run(
-                    ['g++', source_file, '-o', exec_file, '-std=c++17'],
-                    capture_output=True,
-                    text=True,
-                    timeout=self.timeout
-                )
-                
-                if compile_result.returncode != 0:
-                    return {
-                        'success': False,
-                        'output': '',
-                        'error': f'Compilation error:\n{compile_result.stderr[:self.max_output_size]}',
-                        'returncode': compile_result.returncode
-                    }
-                
-                # Execute
-                run_result = subprocess.run(
-                    [exec_file],
-                    input=user_input,
-                    capture_output=True,
-                    text=True,
-                    timeout=self.timeout
-                )
-                
-                return {
-                    'success': run_result.returncode == 0,
-                    'output': run_result.stdout[:self.max_output_size],
-                    'error': run_result.stderr[:self.max_output_size],
-                    'returncode': run_result.returncode
-                }
-                
-        except subprocess.TimeoutExpired:
-            return {
-                'success': False,
-                'output': '',
-                'error': f'Execution timeout ({self.timeout}s exceeded)',
-                'returncode': -1
-            }
-        except FileNotFoundError:
-            return {
-                'success': False,
-                'output': '',
-                'error': 'C++ compiler (g++) not found. Please install GCC.',
-                'returncode': -1
-            }
-        except Exception as e:
-            return {
-                'success': False,
-                'output': '',
-                'error': f'Execution error: {str(e)}',
-                'returncode': -1
-            }
-    
-    def execute_c(self, code: str, user_input: str = "") -> Dict:
-        """Execute C code"""
-        
-        try:
-            with tempfile.TemporaryDirectory() as temp_dir:
-                source_file = os.path.join(temp_dir, 'program.c')
-                exec_file = os.path.join(temp_dir, 'program')
-                
-                # Write code
-                with open(source_file, 'w') as f:
-                    f.write(code)
-                
-                # Compile
-                compile_result = subprocess.run(
-                    ['gcc', source_file, '-o', exec_file, '-std=c11'],
-                    capture_output=True,
-                    text=True,
-                    timeout=self.timeout
-                )
-                
-                if compile_result.returncode != 0:
-                    return {
-                        'success': False,
-                        'output': '',
-                        'error': f'Compilation error:\n{compile_result.stderr[:self.max_output_size]}',
-                        'returncode': compile_result.returncode
-                    }
-                
-                # Execute
-                run_result = subprocess.run(
-                    [exec_file],
-                    input=user_input,
-                    capture_output=True,
-                    text=True,
-                    timeout=self.timeout
-                )
-                
-                return {
-                    'success': run_result.returncode == 0,
-                    'output': run_result.stdout[:self.max_output_size],
-                    'error': run_result.stderr[:self.max_output_size],
-                    'returncode': run_result.returncode
-                }
-                
-        except subprocess.TimeoutExpired:
-            return {
-                'success': False,
-                'output': '',
-                'error': f'Execution timeout ({self.timeout}s exceeded)',
-                'returncode': -1
-            }
-        except FileNotFoundError:
-            return {
-                'success': False,
-                'output': '',
-                'error': 'C compiler (gcc) not found. Please install GCC.',
-                'returncode': -1
-            }
-        except Exception as e:
-            return {
-                'success': False,
-                'output': '',
-                'error': f'Execution error: {str(e)}',
-                'returncode': -1
-            }
-    
-    def execute_javascript(self, code: str, user_input: str = "") -> Dict:
-        """Execute JavaScript code using Node.js"""
-        
-        try:
-            with tempfile.NamedTemporaryFile(mode='w', suffix='.js', delete=False) as f:
-                f.write(code)
-                temp_file = f.name
-            
-            try:
-                # Execute with Node.js
-                result = subprocess.run(
-                    ['node', temp_file],
-                    input=user_input,
-                    capture_output=True,
-                    text=True,
-                    timeout=self.timeout
-                )
-                
-                return {
-                    'success': result.returncode == 0,
-                    'output': result.stdout[:self.max_output_size],
-                    'error': result.stderr[:self.max_output_size],
-                    'returncode': result.returncode
-                }
-                
-            finally:
-                try:
-                    os.unlink(temp_file)
-                except:
-                    pass
-                    
-        except subprocess.TimeoutExpired:
-            return {
-                'success': False,
-                'output': '',
-                'error': f'Execution timeout ({self.timeout}s exceeded)',
-                'returncode': -1
-            }
-        except FileNotFoundError:
-            return {
-                'success': False,
-                'output': '',
-                'error': 'Node.js not found. Please install Node.js.',
-                'returncode': -1
-            }
-        except Exception as e:
-            return {
-                'success': False,
-                'output': '',
-                'error': f'Execution error: {str(e)}',
-                'returncode': -1
-            }
-    
+        self.timeout = max(1, min(int(timeout), 15))
+        self.max_output_size = MAX_OUTPUT_BYTES
+
+    def _failure(self, message: str, returncode: int = -1) -> Dict:
+        return {"success": False, "output": "", "error": message[:MAX_OUTPUT_BYTES],
+                "returncode": returncode, "sandbox": "docker"}
+
     def run(self, code: str, language: str, user_input: str = "") -> Dict:
-        """
-        Execute code based on language (main entry point)
-        
-        Args:
-            code: Source code to execute
-            language: Programming language
-            user_input: Optional stdin input
-            
-        Returns:
-            Dict with success, output, error, returncode
-        """
-        
-        language = language.lower()
-        
-        if language == 'python':
-            return self.execute_python(code, user_input)
-        elif language == 'java':
-            return self.execute_java(code, user_input)
-        elif language in ['cpp', 'c++']:
-            return self.execute_cpp(code, user_input)
-        elif language == 'c':
-            return self.execute_c(code, user_input)
-        elif language in ['javascript', 'js']:
-            return self.execute_javascript(code, user_input)
+        language = (language or "").strip().lower()
+        language = {"c++": "cpp", "js": "javascript"}.get(language, language)
+        if language not in SUPPORTED:
+            return self._failure(f"Unsupported language: {language}")
+        if not isinstance(code, str) or not code.strip():
+            return self._failure("Please provide non-empty source code.")
+        if len(code.encode("utf-8")) > MAX_CODE_BYTES:
+            return self._failure("Source code exceeds the 64 KB limit.")
+        if len((user_input or "").encode("utf-8")) > MAX_INPUT_BYTES:
+            return self._failure("Program input exceeds the 16 KB limit.")
+        if not shutil.which("docker"):
+            return self._failure("Secure execution is unavailable: Docker CLI is not installed. Code was not executed on the application host.")
+
+        with tempfile.TemporaryDirectory(prefix="genastra-") as temp_dir:
+            source = self._write_source(Path(temp_dir), code, language)
+            if not source:
+                return self._failure("Java source must declare a public class.")
+            command = self._command(language, source)
+            docker_cmd = [
+                "docker", "run", "--rm", "-i", "--network", "none",
+                "--memory", "128m", "--memory-swap", "128m", "--cpus", "0.5",
+                "--pids-limit", "64", "--read-only", "--cap-drop", "ALL",
+                "--security-opt", "no-new-privileges", "--user", "65534:65534",
+                "--tmpfs", "/tmp:rw,nosuid,nodev,size=32m",
+                "--mount", f"type=bind,src={temp_dir},dst=/workspace,readonly",
+                "--workdir", "/tmp", IMAGE, *command
+            ]
+            try:
+                result = subprocess.run(docker_cmd, input=user_input or "", capture_output=True,
+                    text=True, timeout=self.timeout, check=False,
+                    env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                         "DOCKER_CONFIG": os.environ.get("DOCKER_CONFIG", "")})
+                return {"success": result.returncode == 0,
+                    "output": (result.stdout or "")[:MAX_OUTPUT_BYTES],
+                    "error": (result.stderr or "")[:MAX_OUTPUT_BYTES],
+                    "returncode": result.returncode, "sandbox": "docker"}
+            except subprocess.TimeoutExpired:
+                return self._failure(f"Execution timed out after {self.timeout} seconds.")
+            except OSError:
+                return self._failure("Docker could not be started. Check daemon availability.")
+
+    def _write_source(self, directory: Path, code: str, language: str):
+        if language == "java":
+            match = re.search(r"\bpublic\s+class\s+([A-Za-z_$][\w$]*)", code)
+            if not match:
+                return None
+            filename = match.group(1) + ".java"
         else:
-            return {
-                'success': False,
-                'output': '',
-                'error': f'Unsupported language: {language}',
-                'returncode': -1
-            }
-    
-    # Alias for backward compatibility
+            filename = {"python": "main.py", "javascript": "main.js",
+                        "c": "main.c", "cpp": "main.cpp"}[language]
+        path = directory / filename
+        path.write_text(code, encoding="utf-8")
+        path.chmod(0o644)
+        return filename
+
+    def _command(self, language: str, source: str):
+        if language == "python": return ["python", "-I", f"/workspace/{source}"]
+        if language == "javascript": return ["node", f"/workspace/{source}"]
+        if language == "java": return ["sh", "-lc", f"javac -d /tmp /workspace/{source} && java -cp /tmp {source[:-5]}"]
+        if language == "c": return ["sh", "-lc", f"gcc -std=c11 -O2 /workspace/{source} -o /tmp/program && /tmp/program"]
+        return ["sh", "-lc", f"g++ -std=c++17 -O2 /workspace/{source} -o /tmp/program && /tmp/program"]
+
     def execute(self, code: str, language: str, user_input: str = "") -> Dict:
-        """Alias for run method"""
         return self.run(code, language, user_input)
-    
-    def _extract_java_class_name(self, code: str) -> Optional[str]:
-        """Extract public class name from Java code"""
-        import re
-        
-        # Look for public class declaration
-        match = re.search(r'public\s+class\s+(\w+)', code)
-        if match:
-            return match.group(1)
-        
-        # Fall back to any class declaration
-        match = re.search(r'class\s+(\w+)', code)
-        if match:
-            return match.group(1)
-        
-        return None
 
-# Global executor instance
 _executor = None
-
 def get_executor() -> CodeExecutor:
-    """Get or create global executor instance"""
     global _executor
-    if _executor is None:
-        _executor = CodeExecutor(timeout=5)
+    if _executor is None: _executor = CodeExecutor()
     return _executor
