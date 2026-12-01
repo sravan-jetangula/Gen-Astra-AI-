@@ -39,6 +39,9 @@ def initialize_session():
     
     if 'execution_output' not in st.session_state:
         st.session_state.execution_output = None
+
+    if 'pending_execution' not in st.session_state:
+        st.session_state.pending_execution = False
     
     # Chat history
     if 'chat_history' not in st.session_state:
