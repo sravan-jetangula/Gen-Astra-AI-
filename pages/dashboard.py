@@ -261,6 +261,9 @@ def show_main_content():
 # ---------------- Analysis, Execution, PDF, Chatbot Functions ----------------
 
 def perform_analysis(code: str, language: str):
+    # Never leave a previous review visible as if it belonged to this submission.
+    st.session_state.analysis_result = {}
+    st.session_state.optimized_code = None
     groq_service = get_groq_service()
     if not groq_service.client:
         st.error("⚠️ Groq API not configured. Please set GROQ_API_KEY environment variable.")
