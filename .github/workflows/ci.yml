@@ -1,7 +1,7 @@
 name: Python and Sandbox CI
 
 concurrency:
-  group: gen-astra-ci-${{ github.ref }}
+  group: gen-astra-ci-${{ github.head_ref || github.ref }}
   cancel-in-progress: true
 
 on:
