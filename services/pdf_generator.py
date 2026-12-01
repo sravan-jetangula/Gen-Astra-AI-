@@ -182,6 +182,8 @@ class PDFReportGenerator:
                 if error_analysis.get('syntax_errors'):
                     story.append(Paragraph("<b>Syntax Errors:</b>", self.styles['Normal']))
                     for err in error_analysis['syntax_errors']:
+                        if not isinstance(err, dict):
+                            err = {"error": str(err)}
                         story.append(Paragraph(
                             f"• Line {escape(str(err.get('line', '?')))}: {escape(str(err.get('error', 'Unknown')))}",
                             self.styles['Normal']
@@ -197,6 +199,8 @@ class PDFReportGenerator:
                 if error_analysis.get('logical_errors'):
                     story.append(Paragraph("<b>Logical Issues:</b>", self.styles['Normal']))
                     for err in error_analysis['logical_errors']:
+                        if not isinstance(err, dict):
+                            err = {"error": str(err)}
                         story.append(Paragraph(
                             f"• Line {err.get('line', '?')}: {err.get('error', 'Unknown')}",
                             self.styles['Normal']
@@ -228,6 +232,8 @@ class PDFReportGenerator:
                 if error_analysis.get('runtime_errors'):
                     story.append(Paragraph("<b>Runtime Risks:</b>", self.styles['Normal']))
                     for err in error_analysis['runtime_errors']:
+                        if not isinstance(err, dict):
+                            err = {"error": str(err)}
                         story.append(Paragraph(
                             f"• Line {err.get('line', '?')}: {err.get('error', 'Unknown')}",
                             self.styles['Normal']
