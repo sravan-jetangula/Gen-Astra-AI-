@@ -49,10 +49,13 @@ def show():
 
     with col2:
         if st.button("🚪 Logout"):
+            user = getattr(st, "user", None)
+            if user and getattr(user, "is_logged_in", False):
+                st.logout()
             clear_session()
             st.rerun()
 
-    st.markdown(f"Welcome, User: {st.session_state.get('phone_number', 'Unknown')}")
+    st.text(f"Signed in as: {st.session_state.get('phone_number', 'Local user')}")
     st.markdown("---")
 
     # History Toggle Button (always visible)
