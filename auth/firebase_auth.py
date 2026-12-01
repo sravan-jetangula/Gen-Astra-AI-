@@ -26,9 +26,21 @@ def _sync_oidc_identity() -> bool:
     return True
 
 
+def sync_authentication_state() -> bool:
+    """Synchronize OIDC identity on every rerun and clear expired OIDC sessions."""
+    if _sync_oidc_identity():
+        return True
+    current_id = st.session_state.get("user_id")
+    if isinstance(current_id, str) and current_id.startswith("oidc:"):
+        st.session_state.authenticated = False
+        st.session_state.user_id = None
+        st.session_state.phone_number = None
+    return False
+
+
 def check_authentication():
     """Render OIDC login or explicitly gated local demo access."""
-    if _sync_oidc_identity():
+    if sync_authentication_state():
         st.rerun()
         return
 
