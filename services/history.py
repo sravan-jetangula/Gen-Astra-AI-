@@ -14,14 +14,16 @@ class HistoryManager:
     def __init__(self, db_path: str = None):
         if db_path is None:
             db_dir = Path.home() / '.gen_astra_ai'
-            db_dir.mkdir(exist_ok=True)
+            db_dir.mkdir(parents=True, exist_ok=True)
             db_path = str(db_dir / 'history.db')
 
         self.db_path = db_path
         self._initialize_database()
 
     def _initialize_database(self):
-        with sqlite3.connect(self.db_path) as conn:
+        with sqlite3.connect(self.db_path, timeout=10) as conn:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA synchronous=NORMAL")
             cursor = conn.cursor()
 
             # Create main table
@@ -65,7 +67,10 @@ class HistoryManager:
         execution_output: Optional[Dict] = None
     ) -> int:
 
-        with sqlite3.connect(self.db_path) as conn:
+        if not user_id or not str(user_id).strip():
+            raise ValueError("A valid user_id is required to save review history.")
+
+        with sqlite3.connect(self.db_path, timeout=10) as conn:
             cursor = conn.cursor()
 
             cursor.execute("""
@@ -111,8 +116,8 @@ class HistoryManager:
             cursor.execute("""
                 SELECT *
                 FROM code_history
-                WHERE id = ?
-            """, (review_id,))
+                WHERE id = ? AND user_id = ?
+            """, (review_id, user_id))
 
             row = cursor.fetchone()
             return self._row_to_dict(row) if row else None
