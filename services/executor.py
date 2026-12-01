@@ -132,7 +132,7 @@ class CodeExecutor:
                 "--read-only", "--cap-drop", "ALL",
                 "--security-opt", "no-new-privileges",
                 "--user", "65534:65534",
-                "--tmpfs", "/tmp:rw,nosuid,nodev,size=32m,uid=65534,gid=65534,mode=1777",
+                "--tmpfs", "/tmp:rw,exec,nosuid,nodev,size=32m,uid=65534,gid=65534,mode=1777",
                 "--env", "HOME=/tmp",
                 "--mount", f"type=bind,src={temp_dir},dst=/workspace,readonly",
                 "--workdir", "/tmp", IMAGE, *self._command(language, source),
