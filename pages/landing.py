@@ -12,9 +12,9 @@ def show():
     st.markdown("""
     <div class="landing-hero fade-in">
         <h1>🚀 Gen Astra AI</h1>
-        <p>Your AI-Powered Code Review Assistant</p>
+        <p>AI-Powered Code Review Workbench</p>
         <p style="font-size: 1.1rem; margin-top: 20px;">
-            Analyze, Optimize, and Execute code with advanced AI
+            Explain, review, optimize and safely preview code with AI
         </p>
     </div>
     """, unsafe_allow_html=True)
@@ -65,7 +65,7 @@ def show():
         st.markdown("""
         <div class="feature-card fade-in">
             <h3>▶️ Code Execution</h3>
-            <p>Run your code securely in a sandboxed environment with instant results.</p>
+            <p>Preview supported code in an isolated Docker container when the sandbox is configured.</p>
         </div>
         """, unsafe_allow_html=True)
     
@@ -94,7 +94,7 @@ def show():
     st.markdown("<br><br>", unsafe_allow_html=True)
     st.markdown("""
     <div style="text-align: center; color: #a8a8a8; font-size: 0.9rem;">
-        <p>Enterprise-ready AI code review platform</p>
-        <p>Built with Groq AI • Secure Authentication • Professional Reports</p>
+        <p>Developer workflow for code understanding and review</p>
+        <p>Groq AI • OIDC sign-in • Isolated Docker execution • PDF reports</p>
     </div>
     """, unsafe_allow_html=True)
