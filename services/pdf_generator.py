@@ -202,12 +202,12 @@ class PDFReportGenerator:
                         if not isinstance(err, dict):
                             err = {"error": str(err)}
                         story.append(Paragraph(
-                            f"• Line {err.get('line', '?')}: {err.get('error', 'Unknown')}",
+                            f"• Line {escape(str(err.get('line', '?')))}: {escape(str(err.get('error', 'Unknown')))}",
                             self.styles['Normal']
                         ))
                         if 'fix' in err:
                             story.append(Paragraph(
-                                f"  Fix: {err['fix']}",
+                                f"  Fix: {escape(str(err['fix']))}",
                                 self.styles['Normal']
                             ))
                     story.append(Spacer(1, 0.1*inch))
@@ -235,12 +235,12 @@ class PDFReportGenerator:
                         if not isinstance(err, dict):
                             err = {"error": str(err)}
                         story.append(Paragraph(
-                            f"• Line {err.get('line', '?')}: {err.get('error', 'Unknown')}",
+                            f"• Line {escape(str(err.get('line', '?')))}: {escape(str(err.get('error', 'Unknown')))}",
                             self.styles['Normal']
                         ))
                         if 'fix' in err:
                             story.append(Paragraph(
-                                f"  Fix: {err['fix']}",
+                                f"  Fix: {escape(str(err['fix']))}",
                                 self.styles['Normal']
                             ))
         
