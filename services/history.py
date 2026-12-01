@@ -1,33 +1,38 @@
-"""
-History Management Service
-Stores and retrieves code review history using SQLite
-"""
+"""User-scoped SQLite persistence for local and single-instance deployments.
 
-import sqlite3
+For horizontally scaled production deployments, replace this adapter with a
+managed relational database and migrations. Every read/delete is scoped by
+user_id so a caller cannot access another account's review by guessing an ID.
+"""
 import json
-from typing import List, Dict, Optional
+import sqlite3
 from pathlib import Path
+from typing import Dict, List, Optional
+
 
 class HistoryManager:
-    """Manages code review history in SQLite database"""
+    """Manages review history with user-level ownership checks."""
 
     def __init__(self, db_path: str = None):
         if db_path is None:
-            db_dir = Path.home() / '.gen_astra_ai'
+            db_dir = Path.home() / ".gen_astra_ai"
             db_dir.mkdir(parents=True, exist_ok=True)
-            db_path = str(db_dir / 'history.db')
-
-        self.db_path = db_path
+            db_path = str(db_dir / "history.db")
+        self.db_path = str(db_path)
+        Path(self.db_path).expanduser().resolve().parent.mkdir(parents=True, exist_ok=True)
         self._initialize_database()
 
+    def _connect(self):
+        conn = sqlite3.connect(self.db_path, timeout=10)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys=ON")
+        return conn
+
     def _initialize_database(self):
-        with sqlite3.connect(self.db_path, timeout=10) as conn:
+        with self._connect() as conn:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.execute("PRAGMA synchronous=NORMAL")
-            cursor = conn.cursor()
-
-            # Create main table
-            cursor.execute("""
+            conn.execute("""
                 CREATE TABLE IF NOT EXISTS code_history (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     user_id TEXT NOT NULL,
@@ -41,158 +46,109 @@ class HistoryManager:
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 )
             """)
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_history_user_created ON code_history(user_id, created_at DESC)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_history_language ON code_history(language)")
 
-            # Indexes (SQLite-safe)
-            cursor.execute("""
-                CREATE INDEX IF NOT EXISTS idx_history_user
-                ON code_history(user_id)
-            """)
-
-            cursor.execute("""
-                CREATE INDEX IF NOT EXISTS idx_history_language
-                ON code_history(language)
-            """)
-
-            conn.commit()
+    @staticmethod
+    def _require_user(user_id: str):
+        if not isinstance(user_id, str) or not user_id.strip():
+            raise ValueError("A valid user_id is required.")
 
     def add_review(
-        self,
-        user_id: str,
-        filename: Optional[str],
-        language: str,
-        original_code: str,
-        review_summary: Optional[str] = None,
-        errors: Optional[Dict] = None,
-        optimized_code: Optional[str] = None,
+        self, user_id: str, filename: Optional[str], language: str,
+        original_code: str, review_summary: Optional[str] = None,
+        errors: Optional[Dict] = None, optimized_code: Optional[str] = None,
         execution_output: Optional[Dict] = None
     ) -> int:
-
-        if not user_id or not str(user_id).strip():
-            raise ValueError("A valid user_id is required to save review history.")
-
-        with sqlite3.connect(self.db_path, timeout=10) as conn:
-            cursor = conn.cursor()
-
-            cursor.execute("""
+        self._require_user(user_id)
+        if not isinstance(original_code, str) or not original_code:
+            raise ValueError("Original source code is required.")
+        with self._connect() as conn:
+            cursor = conn.execute("""
                 INSERT INTO code_history (
                     user_id, filename, language, original_code,
                     review_summary, errors, optimized_code, execution_output
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """, (
-                user_id,
-                filename,
-                language,
-                original_code,
-                review_summary,
-                json.dumps(errors) if errors else None,
+                user_id, filename, language, original_code, review_summary,
+                json.dumps(errors) if errors is not None else None,
                 optimized_code,
-                json.dumps(execution_output) if execution_output else None
+                json.dumps(execution_output) if execution_output is not None else None
             ))
-
-            conn.commit()
-            return cursor.lastrowid
+            return int(cursor.lastrowid)
 
     def get_user_history(self, user_id: str, limit: int = 50) -> List[Dict]:
-        with sqlite3.connect(self.db_path) as conn:
-            conn.row_factory = sqlite3.Row
-            cursor = conn.cursor()
-
-            cursor.execute("""
-                SELECT *
-                FROM code_history
+        if not isinstance(user_id, str) or not user_id.strip():
+            return []
+        safe_limit = max(1, min(int(limit), 100))
+        with self._connect() as conn:
+            rows = conn.execute("""
+                SELECT * FROM code_history
                 WHERE user_id = ?
-                ORDER BY created_at DESC
+                ORDER BY created_at DESC, id DESC
                 LIMIT ?
-            """, (user_id, limit))
-
-            rows = cursor.fetchall()
+            """, (user_id, safe_limit)).fetchall()
             return [self._row_to_dict(row) for row in rows]
 
-    def get_review_by_id(self, review_id: int) -> Optional[Dict]:
-        with sqlite3.connect(self.db_path) as conn:
-            conn.row_factory = sqlite3.Row
-            cursor = conn.cursor()
-
-            cursor.execute("""
-                SELECT *
-                FROM code_history
-                WHERE id = ? AND user_id = ?
-            """, (review_id, user_id))
-
-            row = cursor.fetchone()
+    def get_review_by_id(self, review_id: int, user_id: str) -> Optional[Dict]:
+        """Return a review only if it belongs to the requesting user."""
+        if not isinstance(user_id, str) or not user_id.strip():
+            return None
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM code_history WHERE id = ? AND user_id = ?",
+                (review_id, user_id)
+            ).fetchone()
             return self._row_to_dict(row) if row else None
 
     def delete_review(self, review_id: int, user_id: str) -> bool:
-        with sqlite3.connect(self.db_path) as conn:
-            cursor = conn.cursor()
-
-            cursor.execute("""
-                DELETE FROM code_history
-                WHERE id = ? AND user_id = ?
-            """, (review_id, user_id))
-
-            conn.commit()
+        if not isinstance(user_id, str) or not user_id.strip():
+            return False
+        with self._connect() as conn:
+            cursor = conn.execute(
+                "DELETE FROM code_history WHERE id = ? AND user_id = ?",
+                (review_id, user_id)
+            )
             return cursor.rowcount > 0
 
     def clear_user_history(self, user_id: str) -> int:
-        with sqlite3.connect(self.db_path) as conn:
-            cursor = conn.cursor()
-
-            cursor.execute("""
-                DELETE FROM code_history
-                WHERE user_id = ?
-            """, (user_id,))
-
-            conn.commit()
+        if not isinstance(user_id, str) or not user_id.strip():
+            return 0
+        with self._connect() as conn:
+            cursor = conn.execute("DELETE FROM code_history WHERE user_id = ?", (user_id,))
             return cursor.rowcount
 
     def get_statistics(self, user_id: str) -> Dict:
-        with sqlite3.connect(self.db_path) as conn:
-            cursor = conn.cursor()
-
-            cursor.execute("""
+        if not isinstance(user_id, str) or not user_id.strip():
+            return {"total_reviews": 0, "by_language": {}, "recent_reviews": 0}
+        with self._connect() as conn:
+            total = conn.execute(
+                "SELECT COUNT(*) FROM code_history WHERE user_id = ?", (user_id,)
+            ).fetchone()[0]
+            by_language = dict(conn.execute("""
+                SELECT language, COUNT(*) FROM code_history
+                WHERE user_id = ? GROUP BY language
+            """, (user_id,)).fetchall())
+            recent = conn.execute("""
                 SELECT COUNT(*) FROM code_history
-                WHERE user_id = ?
-            """, (user_id,))
-            total_reviews = cursor.fetchone()[0]
+                WHERE user_id = ? AND created_at >= datetime('now', '-7 days')
+            """, (user_id,)).fetchone()[0]
+        return {"total_reviews": total, "by_language": by_language, "recent_reviews": recent}
 
-            cursor.execute("""
-                SELECT language, COUNT(*)
-                FROM code_history
-                WHERE user_id = ?
-                GROUP BY language
-            """, (user_id,))
-            by_language = dict(cursor.fetchall())
-
-            cursor.execute("""
-                SELECT COUNT(*)
-                FROM code_history
-                WHERE user_id = ?
-                AND created_at >= datetime('now', '-7 days')
-            """, (user_id,))
-            recent_reviews = cursor.fetchone()[0]
-
-            return {
-                "total_reviews": total_reviews,
-                "by_language": by_language,
-                "recent_reviews": recent_reviews
-            }
-
-    def _row_to_dict(self, row: sqlite3.Row) -> Dict:
+    @staticmethod
+    def _row_to_dict(row: sqlite3.Row) -> Dict:
         record = dict(row)
-
         for field in ("errors", "execution_output"):
             if record.get(field):
                 try:
                     record[field] = json.loads(record[field])
-                except Exception:
+                except (TypeError, ValueError, json.JSONDecodeError):
                     record[field] = None
-
         return record
 
 
-# Singleton instance
 _history_manager = None
+
 
 def get_history_manager() -> HistoryManager:
     global _history_manager
