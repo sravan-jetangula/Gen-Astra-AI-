@@ -49,8 +49,10 @@ class CodeExecutor:
             try:
                 result = subprocess.run(docker_cmd, input=user_input or "", capture_output=True,
                     text=True, timeout=self.timeout, check=False,
-                    env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-                         "DOCKER_CONFIG": os.environ.get("DOCKER_CONFIG", "")})
+                    env={key: value for key, value in os.environ.items()
+                         if key.upper() in {"PATH", "HOME", "USERPROFILE", "SYSTEMROOT",
+                                            "WINDIR", "TEMP", "TMP", "DOCKER_CONFIG",
+                                            "DOCKER_HOST", "DOCKER_CONTEXT"}})
                 return {"success": result.returncode == 0,
                     "output": (result.stdout or "")[:MAX_OUTPUT_BYTES],
                     "error": (result.stderr or "")[:MAX_OUTPUT_BYTES],
