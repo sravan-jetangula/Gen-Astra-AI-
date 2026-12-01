@@ -10,7 +10,7 @@ from pathlib import Path
 # Add project root to path
 sys.path.insert(0, str(Path(__file__).parent))
 
-from auth.firebase_auth import check_authentication
+from auth.firebase_auth import check_authentication, sync_authentication_state
 from pages import landing, dashboard
 from utils.session import initialize_session
 
@@ -35,6 +35,7 @@ def main():
     
     # Initialize session state FIRST
     initialize_session()
+    sync_authentication_state()
     
     # Load custom styles
     load_css()

@@ -1,222 +1,117 @@
-AI-Powered Code Review & Execution Platform
+# Gen Astra AI — AI Code Review Workbench
 
-Gen Astra AI is a production-ready Generative AI SaaS platform designed to help developers analyze, optimize, understand, and execute code securely using advanced Large Language Models.
+Gen Astra AI is a developer-assistance workbench for explaining, reviewing, improving and safely previewing code. It combines a Streamlit interface, Groq-powered structured analysis, user-scoped review history, PDF exports and an isolated Docker execution runner.
 
-It combines AI-driven code intelligence with secure multi-language execution and professional reporting — all within a clean web interface.
+> **Maturity and security notice:** This is a portfolio-grade MVP, not a certified SAST product or a production multi-tenant SaaS. LLM findings are suggestions, not proof. Do not upload secrets, proprietary source or regulated data. Public execution should move to a dedicated sandbox service or microVM pool before launch.
 
-🌟 Key Features
-🧠 AI Code Analysis
+## Product capabilities
 
-Intent detection
+- Upload supported source files or edit code in the in-browser editor.
+- Explain code intent, inputs, outputs and estimated complexity.
+- Review potential syntax, logic, runtime and security issues.
+- Generate an alternative implementation with a rationale.
+- Ask contextual questions about the current source.
+- Execute supported languages in short-lived Docker containers.
+- Keep review history scoped to the authenticated user.
+- Export a PDF report containing the analysis and findings.
 
-Complexity evaluation
+## Architecture
 
-Structured code explanation
+| Layer | Implementation |
+|---|---|
+| Web application | Streamlit |
+| Identity | Streamlit OpenID Connect (OIDC); explicit local demo mode |
+| AI analysis | Groq Chat Completions with bounded input and validated JSON |
+| Execution | Docker runner with no network, non-root UID, resource limits and bounded output |
+| Persistence | SQLite with WAL and user-scoped reads/deletes for local single-instance use |
+| Reporting | ReportLab PDF generation |
 
-Best-practice suggestions
+## Quick start — Windows PowerShell
 
-🐛 Intelligent Error Detection
+Run these commands from the repository root:
 
-Syntax errors
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
 
-Logical errors
+$env:GROQ_API_KEY = "YOUR_REAL_GROQ_API_KEY"
+$env:GENASTRA_DEMO_AUTH = "true" # local testing only
+python -m streamlit run app.py
+```
 
-Runtime issues
+Open http://localhost:8501. Never paste your API key into source code or commit it to Git.
 
-Categorized feedback with fixes
+### Configure real sign-in (OIDC)
 
-⚡ Code Optimization
+The app supports Streamlit's OIDC authentication. For Google, copy the example and replace its placeholders:
 
-Refactored, improved code output
+```powershell
+Copy-Item .streamlit\secrets.toml.example .streamlit\secrets.toml
+```
 
-Performance improvements
+In your identity provider console:
+1. Create an OAuth/OIDC web application.
+2. Add `http://localhost:8501/oauth2callback` as an authorized redirect URI for local development.
+3. Put the client ID, client secret and a long random cookie secret in `.streamlit/secrets.toml`.
+4. Restart Streamlit and leave `GENASTRA_DEMO_AUTH` unset or set it to `false`.
 
-Clean code recommendations
+For deployment, register the deployment's exact HTTPS callback URL and store secrets in the hosting provider's secret manager. Never commit `.streamlit/secrets.toml`.
 
-💬 Context-Aware AI Chatbot
+Local demo mode is intentionally not a real identity provider and must not be used with real accounts or sensitive information.
 
-Ask questions about uploaded code
+## Enable isolated code execution
 
-Get explanations, improvements, or clarifications
+Install and start Docker Desktop. From the repository root, build the runner image:
 
-Interactive developer assistance
+```powershell
+docker build -f Dockerfile.sandbox -t gen-astra-sandbox:latest .
+```
 
-▶️ Secure Code Execution
+The runner launches a new container per submission with:
+- Network disabled.
+- 128 MiB memory, 0.5 CPU and a PID limit.
+- Read-only root filesystem and read-only source mount.
+- Non-root UID, dropped Linux capabilities and no-new-privileges.
+- Bounded source/input sizes, bounded output capture and a hard timeout.
+- Python, Java, C, C++ and JavaScript runtimes.
 
-Sandboxed execution engine
+If Docker is missing or the image is unavailable, execution fails closed. Submitted code is not run directly on the Streamlit host.
 
-Timeout protection
+**Important:** Docker isolation reduces risk but is not a guarantee against container escapes. Do not expose the Docker socket to an untrusted app container. Before accepting public workloads, move execution to a dedicated isolated service/VM pool with authenticated job submission, quotas, monitoring and cleanup.
 
-Multi-language support
+## Configuration
 
-📄 Professional PDF Reports
+| Variable | Purpose |
+|---|---|
+| `GROQ_API_KEY` | Groq API key; store in environment/deployment secrets |
+| `GROQ_MODEL` | Optional model override; defaults to `openai/gpt-oss-120b` |
+| `GENASTRA_SANDBOX_IMAGE` | Optional Docker image tag |
+| `GENASTRA_DEMO_AUTH` | Set to `true` only for local non-sensitive demos |
 
-Downloadable code review report
+## Tests
 
-Structured documentation format
+Run unit tests:
 
-Shareable with teams or evaluators
+```powershell
+python -m unittest discover -s tests -v
+```
 
-📚 History Tracking
-
-Persistent review history
-
-Reload previous analyses
-
-Session management
-
-🔐 Secure Authentication
-
-Firebase Phone + OTP authentication
-
-Production-grade login system
-
-🛠️ Tech Stack
-Layer	Technology
-Frontend	Streamlit
-AI Engine	Groq API (LLaMA 3.3 70B)
-Authentication	Firebase Phone Auth
-Execution Engine	Sandboxed Subprocess
-Database	SQLite
-PDF Generation	ReportLab
-Deployment	Streamlit Cloud
-💻 Supported Languages
-
-Python
-
-Java
-
-C
-
-C++
-
-JavaScript
-
-📂 Project Structure
-gen_astra_ai/
-│
-├── app.py
-├── requirements.txt
-├── README.md
-├── ARCHITECTURE.md
-├── UI_UX_DESIGN.md
-│
-├── auth/
-│   └── firebase_auth.py
-│
-├── services/
-│   ├── groq_service.py
-│   ├── executor.py
-│   ├── pdf_generator.py
-│   └── history.py
-│
-├── pages/
-│   ├── landing.py
-│   └── dashboard.py
-│
-├── utils/
-│   ├── session.py
-│   └── language_detector.py
-│
-└── static/
-    └── css/
-        └── styles.css🔒 Security Features
-
-Sandboxed execution with timeout limits
-
-No hardcoded credentials
-
-Environment variable-based configuration
-
-Secure subprocess execution
-
-Firebase authentication
-
-Input validation
-
-📊 Performance
-
-AI analysis time: ~2–5 seconds
-
-Execution timeout: 5 seconds (configurable)
-
-Designed for cloud deployment
-
-🌐 Deployment
-Streamlit Cloud Deployment
-
-Push code to GitHub
-
-Go to https://share.streamlit.io
-
-Connect repository
-
-Set app.py as main file
-
-Add secrets in Advanced Settings
-
-Deploy
-
-🧪 Testing Checklist
-
-Authentication flow works
-
-Code upload supports all languages
-
-AI analysis returns structured output
-
-Error detection categorizes properly
-
-Execution works securely
-
-PDF report generates successfully
-
-History loads and persists correctly
-
-🎯 Use Cases
-
-Developer productivity tool
-
-Educational code assistant
-
-Technical interview preparation
-
-Code review automation
-
-AI SaaS prototype
-
-📈 Future Enhancements
-
-Docker-based isolated execution
-
-PostgreSQL for scalable database
-
-Usage-based billing (Stripe integration)
-
-Role-based access control
-
-REST API layer (FastAPI backend)
-
-React-based frontend for scalability
-
-📄 License
-
-Proprietary – All Rights Reserved
-
-🤝 Contributing
-
-Contributions are welcome for improvements and enhancements.
-
-Fork the repository
-
-Create a feature branch
-
-Commit changes
-
-Submit pull request
-
-👨‍💻 Author
-
-Gen Astra AI
-AI-Powered Code Review Assistant
-Jetangula Sravan Kumar
+Docker integration tests run in GitHub Actions after the sandbox image is built. To run them locally after building the image:
+
+```powershell
+$env:GENASTRA_DOCKER_INTEGRATION = "1"
+python -m unittest discover -s tests -v
+```
+
+## Remaining production work
+
+- Managed PostgreSQL with schema migrations, backups and retention policies.
+- Tenant/workspace roles, organization-level access control and audit events.
+- Dedicated sandbox service or microVMs, signed job requests and per-tenant quotas.
+- Rate limiting, observability, request IDs, metrics and alerting.
+- More comprehensive language-specific test suites and SAST/DAST validation.
+- Deployment hardening, threat modelling and independent security review.
+
+Generated analysis and optimized code must be reviewed and tested by a developer before adoption.

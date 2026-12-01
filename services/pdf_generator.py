@@ -11,7 +11,7 @@ from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, PageBreak, 
 from reportlab.lib.enums import TA_CENTER, TA_LEFT
 from datetime import datetime
 from typing import Dict, Optional
-import os
+from xml.sax.saxutils import escape
 
 class PDFReportGenerator:
     """Generate professional PDF reports for code reviews"""
@@ -97,7 +97,7 @@ class PDFReportGenerator:
         # Metadata
         date_str = datetime.now().strftime("%B %d, %Y at %I:%M %p")
         story.append(Paragraph(f"Generated: {date_str}", self.styles['Normal']))
-        story.append(Paragraph(f"Language: {language.upper()}", self.styles['Normal']))
+        story.append(Paragraph(f"Language: {escape(str(language).upper())}", self.styles['Normal']))
         story.append(Spacer(1, 0.3*inch))
         
         # Table of Contents
@@ -133,28 +133,28 @@ class PDFReportGenerator:
             
             if 'purpose' in intent_analysis:
                 story.append(Paragraph("<b>Purpose:</b>", self.styles['Normal']))
-                story.append(Paragraph(intent_analysis['purpose'], self.styles['Normal']))
+                story.append(Paragraph(escape(str(intent_analysis['purpose'])), self.styles['Normal']))
                 story.append(Spacer(1, 0.1*inch))
             
             if 'input' in intent_analysis:
                 story.append(Paragraph("<b>Expected Input:</b>", self.styles['Normal']))
-                story.append(Paragraph(str(intent_analysis['input']), self.styles['Normal']))
+                story.append(Paragraph(escape(str(intent_analysis['input'])), self.styles['Normal']))
                 story.append(Spacer(1, 0.1*inch))
             
             if 'output' in intent_analysis:
                 story.append(Paragraph("<b>Expected Output:</b>", self.styles['Normal']))
-                story.append(Paragraph(str(intent_analysis['output']), self.styles['Normal']))
+                story.append(Paragraph(escape(str(intent_analysis['output'])), self.styles['Normal']))
                 story.append(Spacer(1, 0.1*inch))
             
             if 'time_complexity' in intent_analysis:
                 story.append(Paragraph(
-                    f"<b>Time Complexity:</b> {intent_analysis['time_complexity']}",
+                    f"<b>Time Complexity:</b> {escape(str(intent_analysis['time_complexity']))}",
                     self.styles['Normal']
                 ))
             
             if 'space_complexity' in intent_analysis:
                 story.append(Paragraph(
-                    f"<b>Space Complexity:</b> {intent_analysis['space_complexity']}",
+                    f"<b>Space Complexity:</b> {escape(str(intent_analysis['space_complexity']))}",
                     self.styles['Normal']
                 ))
         
@@ -168,7 +168,8 @@ class PDFReportGenerator:
             total_errors = (
                 len(error_analysis.get('syntax_errors', [])) +
                 len(error_analysis.get('logical_errors', [])) +
-                len(error_analysis.get('runtime_errors', []))
+                len(error_analysis.get('runtime_errors', [])) +
+                len(error_analysis.get('security_issues', []))
             )
             
             if total_errors == 0:
@@ -181,13 +182,15 @@ class PDFReportGenerator:
                 if error_analysis.get('syntax_errors'):
                     story.append(Paragraph("<b>Syntax Errors:</b>", self.styles['Normal']))
                     for err in error_analysis['syntax_errors']:
+                        if not isinstance(err, dict):
+                            err = {"error": str(err)}
                         story.append(Paragraph(
-                            f"• Line {err.get('line', '?')}: {err.get('error', 'Unknown')}",
+                            f"• Line {escape(str(err.get('line', '?')))}: {escape(str(err.get('error', 'Unknown')))}",
                             self.styles['Normal']
                         ))
                         if 'fix' in err:
                             story.append(Paragraph(
-                                f"  Fix: {err['fix']}",
+                                f"  Fix: {escape(str(err['fix']))}",
                                 self.styles['Normal']
                             ))
                     story.append(Spacer(1, 0.1*inch))
@@ -196,28 +199,48 @@ class PDFReportGenerator:
                 if error_analysis.get('logical_errors'):
                     story.append(Paragraph("<b>Logical Issues:</b>", self.styles['Normal']))
                     for err in error_analysis['logical_errors']:
+                        if not isinstance(err, dict):
+                            err = {"error": str(err)}
                         story.append(Paragraph(
-                            f"• Line {err.get('line', '?')}: {err.get('error', 'Unknown')}",
+                            f"• Line {escape(str(err.get('line', '?')))}: {escape(str(err.get('error', 'Unknown')))}",
                             self.styles['Normal']
                         ))
                         if 'fix' in err:
                             story.append(Paragraph(
-                                f"  Fix: {err['fix']}",
+                                f"  Fix: {escape(str(err['fix']))}",
                                 self.styles['Normal']
                             ))
                     story.append(Spacer(1, 0.1*inch))
                 
+                # Security findings
+                if error_analysis.get('security_issues'):
+                    story.append(Paragraph("<b>Security Findings:</b>", self.styles['Normal']))
+                    for err in error_analysis['security_issues']:
+                        if not isinstance(err, dict):
+                            err = {"error": str(err)}
+                        story.append(Paragraph(
+                            f"• Line {escape(str(err.get('line', '?')))}: {escape(str(err.get('error', 'Security concern')))}",
+                            self.styles['Normal']
+                        ))
+                        if err.get('fix'):
+                            story.append(Paragraph(
+                                f"  Mitigation: {escape(str(err['fix']))}",
+                                self.styles['Normal']
+                            ))
+
                 # Runtime errors
                 if error_analysis.get('runtime_errors'):
                     story.append(Paragraph("<b>Runtime Risks:</b>", self.styles['Normal']))
                     for err in error_analysis['runtime_errors']:
+                        if not isinstance(err, dict):
+                            err = {"error": str(err)}
                         story.append(Paragraph(
-                            f"• Line {err.get('line', '?')}: {err.get('error', 'Unknown')}",
+                            f"• Line {escape(str(err.get('line', '?')))}: {escape(str(err.get('error', 'Unknown')))}",
                             self.styles['Normal']
                         ))
                         if 'fix' in err:
                             story.append(Paragraph(
-                                f"  Fix: {err['fix']}",
+                                f"  Fix: {escape(str(err['fix']))}",
                                 self.styles['Normal']
                             ))
         

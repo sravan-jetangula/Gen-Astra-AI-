@@ -1,23 +1,4 @@
-# Gen Astra AI - Production Dependencies
-
-# Web Framework
-streamlit>=1.28.0
-
-# AI/ML
+# Gen Astra AI runtime dependencies
+streamlit[auth]>=1.42.0,<2.0
 groq>=0.4.0
-
-# Authentication
-firebase-admin>=6.2.0
-
-# PDF Generation
 reportlab>=4.0.0
-
-# Standard Libraries (included with Python but listed for clarity)
-# sqlite3 - built-in
-# subprocess - built-in
-# tempfile - built-in
-# pathlib - built-in
-# json - built-in
-# re - built-in
-# datetime - built-in
-# typing - built-in
