@@ -68,11 +68,12 @@ def update_code(code, language, filename=None):
     st.session_state.current_filename = filename
 
 def add_chat_message(role, content):
-    """Add message to chat history"""
+    """Add a message while keeping browser session memory bounded."""
     st.session_state.chat_history.append({
         'role': role,
-        'content': content
+        'content': str(content)[:8000]
     })
+    st.session_state.chat_history = st.session_state.chat_history[-40:]
 
 def clear_chat_history():
     """Clear chat history"""
