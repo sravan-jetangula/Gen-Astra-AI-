@@ -1,3 +1,4 @@
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -46,6 +47,32 @@ class HistoryOwnershipTests(unittest.TestCase):
         for i in range(3):
             self.history.add_review("user-a", f"{i}.py", "python", f"print({i})")
         self.assertEqual(len(self.history.get_user_history("user-a", limit=100000)), 3)
+
+    def test_existing_database_is_migrated_without_losing_rows(self):
+        legacy_path = str(Path(self.temp_dir.name) / "legacy.db")
+        with sqlite3.connect(legacy_path) as conn:
+            conn.execute("""
+                CREATE TABLE code_history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id TEXT NOT NULL,
+                    filename TEXT,
+                    language TEXT NOT NULL,
+                    original_code TEXT NOT NULL,
+                    review_summary TEXT,
+                    errors TEXT,
+                    optimized_code TEXT,
+                    execution_output TEXT,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+            conn.execute(
+                "INSERT INTO code_history (user_id, language, original_code) VALUES (?, ?, ?)",
+                ("legacy-user", "python", "print('old')"),
+            )
+        migrated = HistoryManager(legacy_path)
+        rows = migrated.get_user_history("legacy-user")
+        self.assertEqual(len(rows), 1)
+        self.assertIsNone(rows[0]["intent_analysis"])
 
 
 if __name__ == "__main__":
