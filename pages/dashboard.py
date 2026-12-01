@@ -174,9 +174,10 @@ def show_main_content():
     col_lang, col_file = st.columns([1, 3])
     with col_lang:
         st.markdown("**Language:**")
+        if "manual_language_input" not in st.session_state:
+            st.session_state.manual_language_input = st.session_state.current_language
         manual_lang = st.text_input(
             "Enter language",
-            value=st.session_state.current_language,
             placeholder="e.g., python, java, c++",
             help="Auto-detected from file, or enter manually",
             key="manual_language_input"
@@ -196,8 +197,6 @@ def show_main_content():
     lang_display = get_language_display_name(st.session_state.current_language)
     st.markdown(f"**Current Language:** {get_language_icon(st.session_state.current_language)} {lang_display}")
 
-    if "manual_language_input" not in st.session_state:
-        st.session_state.manual_language_input = st.session_state.current_language
     if "code_editor" not in st.session_state:
         st.session_state.code_editor = st.session_state.current_code
 
