@@ -256,7 +256,11 @@ def show_main_content():
         if not code.strip():
             st.warning("Please enter some code first")
         else:
-            execute_code(code, st.session_state.current_language)
+            st.session_state.pending_execution = True
+
+    # Keep the input prompt alive across Streamlit reruns until the user submits it.
+    if st.session_state.get("pending_execution", False):
+        execute_code(code, st.session_state.current_language)
 
     if st.session_state.get('execution_output'):
         display_execution_results()
@@ -417,32 +421,40 @@ def display_analysis_results():
 
 
 def execute_code(code: str, language: str):
-    executor = get_executor()
-    input_patterns = ['input(', 'scanner', 'cin', 'readline', 'readLine', 'BufferedReader', 'gets', 'scanf', 'Console.ReadLine']
-    needs_input = any(pattern in code for pattern in input_patterns)
+    executable_langs = {"python", "java", "c", "cpp", "c++", "javascript", "js"}
+    if language.lower() not in executable_langs:
+        st.session_state.pending_execution = False
+        st.session_state.execution_output = {
+            "success": False,
+            "output": "",
+            "error": f"Code execution preview is not supported for {language}.",
+            "returncode": -1,
+            "unsupported": True,
+        }
+        st.rerun()
+        return
 
+    input_patterns = [
+        "input(", "scanner", "cin", "readline", "readLine",
+        "BufferedReader", "gets", "scanf", "Console.ReadLine",
+    ]
+    needs_input = any(pattern in code for pattern in input_patterns)
     user_input = ""
     if needs_input:
-        st.markdown("### 📝 Input Required")
-        user_input = st.text_area("Enter input values (one per line):", height=100, key="user_input_exec")
+        st.markdown("### 📝 Program Input")
+        user_input = st.text_area(
+            "Enter input values (one per line):",
+            height=100,
+            key="user_input_exec",
+        )
         if not st.button("▶️ Execute with Input", use_container_width=True):
             return
 
-    with st.spinner(f"▶️ Executing {language} code..."):
-        executable_langs = ['python', 'java', 'c', 'cpp', 'c++', 'javascript', 'js']
-        if language.lower() not in executable_langs:
-            st.session_state.execution_output = {
-                'success': False,
-                'output': '',
-                'error': f'Code execution preview not supported for {language}.',
-                'returncode': -1,
-                'unsupported': True
-            }
-        else:
-            result = executor.execute(code, language, user_input)
-            st.session_state.execution_output = result
-
-        st.rerun()
+    with st.spinner(f"▶️ Executing {language} in the isolated Docker sandbox..."):
+        result = get_executor().execute(code, language, user_input)
+        st.session_state.execution_output = result
+        st.session_state.pending_execution = False
+    st.rerun()
 
 
 def display_execution_results():
