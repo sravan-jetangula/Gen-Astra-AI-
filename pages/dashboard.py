@@ -147,7 +147,7 @@ def show_main_content():
 
     uploaded_file = st.file_uploader(
         "Choose a file",
-        type=['py', 'java', 'c', 'cpp', 'cc', 'cxx', 'js', 'txt', 'cs', 'rb', 'go', 'rs', 'kt', 'swift'],
+        type=['py', 'java', 'c', 'cpp', 'cc', 'cxx', 'js'],
         help="Upload any code file - language will be auto-detected"
     )
 
@@ -186,7 +186,7 @@ def show_main_content():
 
     with col_file:
         if st.session_state.current_filename:
-            st.markdown(f"**File:** {st.session_state.current_filename}")
+            st.text(f"File: {st.session_state.current_filename}")
 
     st.markdown("---")
 
