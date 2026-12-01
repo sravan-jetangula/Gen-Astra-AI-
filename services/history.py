@@ -40,12 +40,17 @@ class HistoryManager:
                     language TEXT NOT NULL,
                     original_code TEXT NOT NULL,
                     review_summary TEXT,
+                    intent_analysis TEXT,
                     errors TEXT,
                     optimized_code TEXT,
                     execution_output TEXT,
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 )
             """)
+            # Add the new JSON field to existing local databases without data loss.
+            columns = {row["name"] for row in conn.execute("PRAGMA table_info(code_history)").fetchall()}
+            if "intent_analysis" not in columns:
+                conn.execute("ALTER TABLE code_history ADD COLUMN intent_analysis TEXT")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_history_user_created ON code_history(user_id, created_at DESC)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_history_language ON code_history(language)")
 
@@ -57,7 +62,8 @@ class HistoryManager:
     def add_review(
         self, user_id: str, filename: Optional[str], language: str,
         original_code: str, review_summary: Optional[str] = None,
-        errors: Optional[Dict] = None, optimized_code: Optional[str] = None,
+        intent_analysis: Optional[Dict] = None, errors: Optional[Dict] = None,
+        optimized_code: Optional[str] = None,
         execution_output: Optional[Dict] = None
     ) -> int:
         self._require_user(user_id)
@@ -67,10 +73,11 @@ class HistoryManager:
             cursor = conn.execute("""
                 INSERT INTO code_history (
                     user_id, filename, language, original_code,
-                    review_summary, errors, optimized_code, execution_output
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    review_summary, intent_analysis, errors, optimized_code, execution_output
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (
                 user_id, filename, language, original_code, review_summary,
+                json.dumps(intent_analysis) if intent_analysis is not None else None,
                 json.dumps(errors) if errors is not None else None,
                 optimized_code,
                 json.dumps(execution_output) if execution_output is not None else None
@@ -138,7 +145,7 @@ class HistoryManager:
     @staticmethod
     def _row_to_dict(row: sqlite3.Row) -> Dict:
         record = dict(row)
-        for field in ("errors", "execution_output"):
+        for field in ("intent_analysis", "errors", "execution_output"):
             if record.get(field):
                 try:
                     record[field] = json.loads(record[field])
