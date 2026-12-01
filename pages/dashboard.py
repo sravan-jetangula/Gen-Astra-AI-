@@ -156,18 +156,24 @@ def show_main_content():
 
     if uploaded_file:
         try:
-            file_bytes = uploaded_file.getvalue()
-            upload_fingerprint = hashlib.sha256(file_bytes).hexdigest()
-            if st.session_state.get("_loaded_upload_fingerprint") != upload_fingerprint:
-                code = file_bytes.decode('utf-8')
-                language = detect_language(uploaded_file.name, code)
-                st.session_state.current_code = code
-                st.session_state.code_editor = code
-                st.session_state.current_language = language
-                st.session_state.manual_language_input = language
-                st.session_state.current_filename = uploaded_file.name
-                st.session_state._loaded_upload_fingerprint = upload_fingerprint
-                st.success(f"✅ Loaded {uploaded_file.name} ({get_language_display_name(language)})")
+            if uploaded_file.size > 65_536:
+                st.error("File exceeds the 64 KB upload limit.")
+            else:
+                file_bytes = uploaded_file.getvalue()
+                upload_fingerprint = hashlib.sha256(uploaded_file.name.encode("utf-8") + b"\\0" + file_bytes).hexdigest()
+                if st.session_state.get("_loaded_upload_fingerprint") != upload_fingerprint:
+                    code = file_bytes.decode("utf-8")
+                    if len(code) > 20_000:
+                        st.error("File exceeds the 20,000-character AI review limit.")
+                    else:
+                        language = detect_language(uploaded_file.name, code)
+                        st.session_state.current_code = code
+                        st.session_state.code_editor = code
+                        st.session_state.current_language = language
+                        st.session_state.manual_language_input = language
+                        st.session_state.current_filename = uploaded_file.name
+                        st.session_state._loaded_upload_fingerprint = upload_fingerprint
+                        st.success(f"✅ Loaded {uploaded_file.name} ({get_language_display_name(language)})")
         except Exception as e:
             st.error(f"Error reading file: {str(e)}")
 
@@ -508,7 +514,7 @@ def show_chatbot():
 
     col1, col2 = st.columns([5, 1])
     with col1:
-        user_query = st.text_input("Ask about your code:", key="chat_input")
+        user_query = st.text_input("Ask about your code:", max_chars=4000, key="chat_input")
     with col2:
         send = st.button("Send", use_container_width=True)
 
@@ -521,17 +527,18 @@ def show_chatbot():
                 st.error("⚠️ AI service not available")
             else:
                 with st.spinner("🤖 Thinking..."):
-                    add_chat_message('user', user_query)
+                    previous_messages = list(st.session_state.chat_history)
                     response = groq_service.chat_about_code(
                         st.session_state.current_code,
                         st.session_state.current_language,
                         user_query,
-                        st.session_state.chat_history
+                        previous_messages
                     )
+                    add_chat_message('user', user_query)
                     if response:
                         add_chat_message('assistant', response)
                     else:
-                        st.error("Failed to get response")
+                        st.error(groq_service.last_error or "Failed to get a response from the AI provider.")
                     st.rerun()
 
     if st.session_state.chat_history:
