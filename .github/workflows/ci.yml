@@ -1,5 +1,9 @@
 name: Python and Sandbox CI
 
+concurrency:
+  group: gen-astra-ci-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   push:
     branches: [main, "feature/**"]
