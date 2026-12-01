@@ -15,7 +15,7 @@ class GroqAIService:
         if not api_key:
             try: api_key = st.secrets.get("GROQ_API_KEY")
             except Exception: api_key = None
-        self.model = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+        self.model = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
         self.client = None
         if api_key and Groq:
             try: self.client = Groq(api_key=api_key, timeout=30, max_retries=2)
