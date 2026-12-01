@@ -24,6 +24,28 @@ class DockerSandboxIntegrationTests(unittest.TestCase):
         self.assertTrue(result["success"], result["error"])
         self.assertIn("compiled-ok", result["output"])
 
+    def test_cpp_compiler_can_write_to_sandbox_tmpfs(self):
+        code = '#include <iostream>\nint main() { std::cout << "cpp-ok"; return 0; }'
+        result = self.executor.run(code, "cpp")
+        self.assertTrue(result["success"], result["error"])
+        self.assertIn("cpp-ok", result["output"])
+
+    def test_java_compiler_can_write_to_sandbox_tmpfs(self):
+        code = 'public class Main { public static void main(String[] args) { System.out.println("java-ok"); } }'
+        result = self.executor.run(code, "java")
+        self.assertTrue(result["success"], result["error"])
+        self.assertIn("java-ok", result["output"])
+
+    def test_javascript_executes_in_sandbox(self):
+        result = self.executor.run("console.log('js-ok')", "javascript")
+        self.assertTrue(result["success"], result["error"])
+        self.assertIn("js-ok", result["output"])
+
+    def test_python_stdin_is_forwarded(self):
+        result = self.executor.run("value = input(); print('input=' + value)", "python", "hello\n")
+        self.assertTrue(result["success"], result["error"])
+        self.assertIn("input=hello", result["output"])
+
     def test_stdout_is_bounded(self):
         result = self.executor.run("print('x' * 200000)", "python")
         self.assertTrue(result["success"], result["error"])
