@@ -1,55 +1,45 @@
 """
 Gen Astra AI - Main Application Entry Point
-Production-ready AI-powered Code Review SaaS Platform
+AI-powered code review workbench.
 """
-
-import streamlit as st
 import sys
 from pathlib import Path
 
-# Add project root to path
-sys.path.insert(0, str(Path(__file__).parent))
+import streamlit as st
 
-from auth.firebase_auth import check_authentication, sync_authentication_state
-from pages import landing, dashboard
-from utils.session import initialize_session
-
-# Page configuration
+# Streamlit requires page configuration before other Streamlit UI operations.
 st.set_page_config(
-    page_title="Gen Astra AI - AI Code Review Platform",
-    page_icon="🚀",
+    page_title="Gen Astra AI",
+    page_icon="✦",
     layout="wide",
-    initial_sidebar_state="collapsed"
+    initial_sidebar_state="collapsed",
+    menu_items={},
 )
 
-# Load custom CSS
+sys.path.insert(0, str(Path(__file__).parent))
+
+from auth.local_auth import check_authentication, sync_authentication_state
+from pages import dashboard, landing
+from utils.session import initialize_session
+
+
 def load_css():
-    """Load custom CSS for professional UI"""
     css_file = Path(__file__).parent / "static" / "css" / "styles.css"
     if css_file.exists():
-        with open(css_file) as f:
-            st.markdown(f"<style>{f.read()}</style>", unsafe_allow_html=True)
+        st.markdown(f"<style>{css_file.read_text(encoding='utf-8')}</style>", unsafe_allow_html=True)
+
 
 def main():
-    """Main application controller"""
-    
-    # Initialize session state FIRST
     initialize_session()
-    sync_authentication_state()
-    
-    # Load custom styles
     load_css()
-    
-    # Route based on authentication status - NO blank page
-    if st.session_state.get('authenticated', False):
-        # User is logged in - show dashboard
+    sync_authentication_state()
+    if st.session_state.get("authenticated", False):
         dashboard.show()
-    elif st.session_state.get('show_auth', False):
-        # User clicked "Get Started" - show auth
+    elif st.session_state.get("show_auth", False):
         check_authentication()
     else:
-        # Default - show landing page (FIRST screen)
         landing.show()
+
 
 if __name__ == "__main__":
     main()
