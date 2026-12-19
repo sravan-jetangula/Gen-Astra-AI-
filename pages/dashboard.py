@@ -283,7 +283,7 @@ def perform_analysis(code: str, language: str):
     st.session_state.optimized_code = None
     groq_service = get_groq_service()
     if not groq_service.client:
-        st.error("⚠️ Groq API not configured. Please set GROQ_API_KEY environment variable.")
+        st.error(groq_service.last_error or "The AI provider is not configured. Check GROQ_API_KEY in your app secrets.")
         return
 
     with st.spinner("🔍 Analyzing code with AI..."):
