@@ -79,7 +79,7 @@ class GroqAIService:
         message = message[:700] or "The provider returned an unspecified error."
 
         if status == 429:
-            advice = "Groq rate limit/quota reached. Check your Groq usage and model limits, wait for the reset, or configure a model available to your account."
+            advice = "Groq rate limit/quota reached. Check your Groq usage and model limits, wait for the reset, or change GROQ_MODEL to a model available to your account."
         elif status in (401, 403):
             advice = "Groq rejected the credentials or model permission. Verify GROQ_API_KEY and access to the configured model."
         elif status == 404:
