@@ -7,6 +7,7 @@ import streamlit as st
 import tempfile
 import os
 import hashlib
+import logging
 from datetime import datetime
 
 from services.groq_service import get_groq_service
@@ -15,6 +16,8 @@ from services.pdf_generator import get_pdf_generator
 from services.history import get_history_manager
 from utils.language_detector import detect_language, get_language_display_name, get_language_icon
 from utils.session import clear_session, add_chat_message, clear_chat_history
+
+logger = logging.getLogger(__name__)
 
 # Initialize session state variables
 if 'show_history' not in st.session_state:
@@ -286,10 +289,22 @@ def perform_analysis(code: str, language: str):
     with st.spinner("🔍 Analyzing code with AI..."):
         try:
             intent = groq_service.analyze_code_intent(code, language)
-            errors = groq_service.detect_errors(code, language)
-            optimized = groq_service.optimize_code(code, language)
+            # Stop after the first provider/format failure. Continuing to make
+            # calls after a 429 or invalid key only burns more quota.
+            if groq_service.last_error:
+                errors = optimized = None
+            else:
+                errors = groq_service.detect_errors(code, language)
+                if groq_service.last_error:
+                    optimized = None
+                else:
+                    optimized = groq_service.optimize_code(code, language)
         except ValueError as exc:
             st.error(str(exc))
+            return
+        except Exception:
+            logger.exception("Unexpected analysis pipeline failure")
+            st.error("The analysis pipeline encountered an unexpected error. Check the application logs and try again.")
             return
 
         if intent is None and errors is None and optimized is None:
@@ -331,6 +346,8 @@ def perform_analysis(code: str, language: str):
         ]
         if failed_sections:
             st.warning("Partial analysis completed. Unavailable sections: " + ", ".join(failed_sections))
+            if groq_service.last_error:
+                st.error(groq_service.last_error)
         else:
             st.success("Analysis completed. Review the suggestions before applying changes.")
         st.rerun()
@@ -479,51 +496,54 @@ def display_execution_results():
 
 
 def generate_pdf_report():
-    pdf_generator = get_pdf_generator()
+    pdf_path = None
     with st.spinner("📄 Generating PDF report..."):
         try:
-            with tempfile.NamedTemporaryFile(delete=False, suffix='.pdf') as tmp:
+            with tempfile.NamedTemporaryFile(delete=False, suffix=".pdf") as tmp:
                 pdf_path = tmp.name
 
-            analysis = st.session_state.get('analysis_result', {})
-            execution = st.session_state.get('execution_output')
+            analysis = st.session_state.get("analysis_result") or {}
+            execution = st.session_state.get("execution_output") or None
+            optimized_data = analysis.get("optimized")
+            if isinstance(optimized_data, dict):
+                optimized_code_str = optimized_data.get("code")
+            elif isinstance(optimized_data, str):
+                optimized_code_str = optimized_data
+            else:
+                optimized_code_str = None
 
-            optimized_data = analysis.get('optimized')
-            optimized_code_str = None
-            if optimized_data:
-                if isinstance(optimized_data, dict):
-                    optimized_code_str = optimized_data.get('code', '')
-                elif isinstance(optimized_data, str):
-                    optimized_code_str = optimized_data
-
-            pdf_generator.generate_report(
+            get_pdf_generator().generate_report(
                 filename=pdf_path,
-                code=st.session_state.current_code,
-                language=st.session_state.current_language,
-                intent_analysis=analysis.get('intent'),
-                error_analysis=analysis.get('errors'),
+                code=st.session_state.get("current_code", ""),
+                language=st.session_state.get("current_language", "unknown"),
+                intent_analysis=analysis.get("intent"),
+                error_analysis=analysis.get("errors"),
                 optimized_code=optimized_code_str,
-                execution_result=execution
+                execution_result=execution,
             )
 
-            with open(pdf_path, 'rb') as f:
-                pdf_data = f.read()
-
-            os.unlink(pdf_path)
+            with open(pdf_path, "rb") as report_file:
+                pdf_data = report_file.read()
+            if not pdf_data.startswith(b"%PDF"):
+                raise RuntimeError("The generated file is not a valid PDF document.")
 
             st.download_button(
                 label="📥 Download PDF Report",
                 data=pdf_data,
-                file_name=f"code_review_{datetime.now().strftime('%Y%m%d_%H%M%S')}.pdf",
+                file_name=f"gen_astra_code_review_{datetime.now().strftime('%Y%m%d_%H%M%S')}.pdf",
                 mime="application/pdf",
-                use_container_width=True
+                use_container_width=True,
             )
-            st.success("✅ PDF report generated!")
-
-        except Exception as e:
-            st.error(f"Error generating PDF: {str(e)}")
-            import traceback
-            st.code(traceback.format_exc())
+            st.success("PDF report is ready to download.")
+        except Exception as exc:
+            logger.exception("PDF report generation failed")
+            st.error(f"Could not generate the PDF report ({type(exc).__name__}). Please retry. If it continues, check the app logs.")
+        finally:
+            if pdf_path:
+                try:
+                    os.unlink(pdf_path)
+                except OSError:
+                    logger.warning("Could not remove temporary PDF file: %s", pdf_path)
 
 
 def show_chatbot():
@@ -545,7 +565,7 @@ def show_chatbot():
         else:
             groq_service = get_groq_service()
             if not groq_service.client:
-                st.error("⚠️ AI service not available")
+                st.error(groq_service.last_error or "AI service is not configured.")
             else:
                 with st.spinner("🤖 Thinking..."):
                     previous_messages = list(st.session_state.chat_history)
