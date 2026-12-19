@@ -52,7 +52,7 @@ def show():
             clear_session()
             st.rerun()
 
-    st.text(f"Signed in as: {st.session_state.get('phone_number', 'Local user')}")
+    st.caption(f"Signed in as {st.session_state.get('user_name', 'User')} · {st.session_state.get('user_email', '')}")
     st.markdown("---")
 
     # History Toggle Button (always visible)
