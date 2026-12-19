@@ -575,12 +575,13 @@ def show_chatbot():
                         user_query,
                         previous_messages
                     )
-                    add_chat_message('user', user_query)
+                    add_chat_message("user", user_query)
                     if response:
-                        add_chat_message('assistant', response)
+                        add_chat_message("assistant", response)
+                        st.rerun()
                     else:
+                        # Keep the error visible; rerunning immediately would erase it.
                         st.error(groq_service.last_error or "Failed to get a response from the AI provider.")
-                    st.rerun()
 
     if st.session_state.chat_history:
         if st.button("🗑️ Clear Chat", use_container_width=True):
