@@ -18,7 +18,7 @@ from utils.session import clear_session, add_chat_message, clear_chat_history
 
 # Initialize session state variables
 if 'show_history' not in st.session_state:
-    st.session_state.show_history = True
+    st.session_state.show_history = False
 
 if 'current_code' not in st.session_state:
     st.session_state.current_code = ""
@@ -49,9 +49,6 @@ def show():
 
     with col2:
         if st.button("🚪 Logout"):
-            user = getattr(st, "user", None)
-            if user and getattr(user, "is_logged_in", False):
-                st.logout()
             clear_session()
             st.rerun()
 
@@ -142,11 +139,9 @@ def load_history_item(record):
         ),
     }
 
-    if record.get('optimized_code'):
-        st.session_state.optimized_code = record['optimized_code']
-
-    if record.get('execution_output'):
-        st.session_state.execution_output = record['execution_output']
+    st.session_state.optimized_code = record.get('optimized_code')
+    st.session_state.execution_output = record.get('execution_output') or {}
+    st.session_state.pending_execution = False
 
     st.rerun()
 
@@ -301,6 +296,7 @@ def perform_analysis(code: str, language: str):
             st.error(groq_service.last_error or "The AI provider returned no usable analysis.")
             return
 
+        st.session_state.execution_output = {}
         st.session_state.analysis_result = {
             'intent': intent,
             'errors': errors,
@@ -411,7 +407,10 @@ def display_analysis_results():
                 st.code(optimized.get('code', ''), language=st.session_state.current_language)
 
                 if st.button("📋 Use Optimized Code", use_container_width=True):
-                    st.session_state.current_code = optimized.get('code', '')
+                    optimized_source = optimized.get('code', '')
+                    st.session_state.current_code = optimized_source
+                    st.session_state.code_editor = optimized_source
+                    st.session_state.execution_output = {}
                     st.success("Optimized code loaded into editor!")
                     st.rerun()
             else:
