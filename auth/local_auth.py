@@ -100,7 +100,7 @@ def authenticate(email: str, password: str) -> tuple[dict | None, str]:
         return None, "Enter a valid email and password."
     now = int(time.time())
     try:
-        with _connect() as conn:
+        with _database() as conn:
             conn.execute("DELETE FROM login_attempts WHERE attempted_at < ?", (now - 900,))
             attempts = conn.execute(
                 "SELECT COUNT(*) FROM login_attempts WHERE email = ? AND attempted_at >= ?",
