@@ -7,13 +7,7 @@ from pathlib import Path
 
 import streamlit as st
 
-sys.path.insert(0, str(Path(__file__).parent))
-
-from auth.local_auth import check_authentication, sync_authentication_state
-from pages import dashboard, landing
-from utils.session import initialize_session
-
-
+# Streamlit requires page configuration before other Streamlit UI operations.
 st.set_page_config(
     page_title="Gen Astra AI",
     page_icon="✦",
@@ -21,6 +15,12 @@ st.set_page_config(
     initial_sidebar_state="collapsed",
     menu_items={},
 )
+
+sys.path.insert(0, str(Path(__file__).parent))
+
+from auth.local_auth import check_authentication, sync_authentication_state
+from pages import dashboard, landing
+from utils.session import initialize_session
 
 
 def load_css():
