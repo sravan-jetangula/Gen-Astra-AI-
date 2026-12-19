@@ -7,6 +7,7 @@ identity provider and shared database before running multiple app replicas.
 from __future__ import annotations
 
 import hashlib
+from contextlib import contextmanager
 import hmac
 import re
 import secrets
@@ -48,6 +49,19 @@ def _connect():
     return conn
 
 
+@contextmanager
+def _database():
+    conn = _connect()
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
 def _hash_password(password: str, salt: bytes | None = None) -> tuple[str, str]:
     salt = salt or secrets.token_bytes(16)
     digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, _ITERATIONS)
@@ -68,7 +82,7 @@ def create_account(name: str, email: str, password: str) -> tuple[bool, str]:
         return False, "Password must contain 10–128 characters."
     password_hash, salt = _hash_password(password)
     try:
-        with _connect() as conn:
+        with _database() as conn:
             conn.execute(
                 "INSERT INTO users(id, name, email, password_hash, password_salt, created_at) VALUES (?, ?, ?, ?, ?, ?)",
                 (uuid.uuid4().hex, name, email, password_hash, salt, int(time.time())),
