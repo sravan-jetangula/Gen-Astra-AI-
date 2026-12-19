@@ -1,65 +1,132 @@
-"""
-PDF Report Generator
-Creates professional code review reports using ReportLab
-"""
+"""Generate readable PDF code-review reports with Unicode-safe fonts."""
+from __future__ import annotations
 
-from reportlab.lib.pagesizes import letter
-from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-from reportlab.lib.units import inch
-from reportlab.lib import colors
-from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, PageBreak, Table, TableStyle, Preformatted
-from reportlab.lib.enums import TA_CENTER, TA_LEFT
+import os
+import textwrap
 from datetime import datetime
+from pathlib import Path
 from typing import Dict, Optional
 from xml.sax.saxutils import escape
 
+import reportlab
+from reportlab.lib import colors
+from reportlab.lib.enums import TA_CENTER
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+from reportlab.lib.units import mm
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.platypus import (
+    PageBreak,
+    Paragraph,
+    Preformatted,
+    SimpleDocTemplate,
+    Spacer,
+)
+
+
+def _register_fonts() -> tuple[str, str]:
+    """Use ReportLab's bundled Vera fonts; no OS-specific font dependency."""
+    regular_name, bold_name = "GenAstraVera", "GenAstraVera-Bold"
+    font_dir = Path(reportlab.__file__).parent / "fonts"
+    regular_path = font_dir / "Vera.ttf"
+    bold_path = font_dir / "VeraBd.ttf"
+    if regular_path.exists() and bold_path.exists():
+        if regular_name not in pdfmetrics.getRegisteredFontNames():
+            pdfmetrics.registerFont(TTFont(regular_name, str(regular_path)))
+        if bold_name not in pdfmetrics.getRegisteredFontNames():
+            pdfmetrics.registerFont(TTFont(bold_name, str(bold_path)))
+        return regular_name, bold_name
+    return "Helvetica", "Helvetica-Bold"
+
+
+def _as_text(value, default: str = "") -> str:
+    if value is None:
+        return default
+    if isinstance(value, (dict, list, tuple)):
+        return str(value)
+    return str(value)
+
+
+def _wrapped_code(value: str, width: int = 104) -> str:
+    """Wrap long source lines so they stay inside the printable page width."""
+    output = []
+    for line in _as_text(value).splitlines() or [""]:
+        if not line:
+            output.append("")
+            continue
+        wrapped = textwrap.wrap(
+            line,
+            width=width,
+            subsequent_indent="       ",
+            break_long_words=True,
+            break_on_hyphens=False,
+            replace_whitespace=False,
+            drop_whitespace=False,
+        )
+        output.extend(wrapped or [""])
+    return "\n".join(output)
+
+
 class PDFReportGenerator:
-    """Generate professional PDF reports for code reviews"""
-    
+    """Create a self-contained PDF report without relying on host fonts."""
+
     def __init__(self):
+        regular, bold = _register_fonts()
         self.styles = getSampleStyleSheet()
-        self._setup_custom_styles()
-    
-    def _setup_custom_styles(self):
-        """Setup custom paragraph styles"""
-        
-        # Check and add CustomTitle style
-        if 'CustomTitle' not in self.styles:
-            self.styles.add(ParagraphStyle(
-                name='CustomTitle',
-                parent=self.styles['Title'],
-                fontSize=24,
-                textColor=colors.HexColor('#667eea'),
-                spaceAfter=12,
-                alignment=TA_CENTER
-            ))
-        
-        # Check and add CustomHeading style
-        if 'CustomHeading' not in self.styles:
-            self.styles.add(ParagraphStyle(
-                name='CustomHeading',
-                parent=self.styles['Heading1'],
-                fontSize=16,
-                textColor=colors.HexColor('#764ba2'),
-                spaceAfter=10,
-                spaceBefore=12
-            ))
-        
-        # Check and add Code style
-        if 'Code' not in self.styles:
-            self.styles.add(ParagraphStyle(
-                name='Code',
-                parent=self.styles['Normal'],
-                fontName='Courier',
-                fontSize=9,
-                leftIndent=20,
-                rightIndent=20,
-                spaceBefore=6,
-                spaceAfter=6,
-                backColor=colors.HexColor('#f5f5f5'),
-                borderPadding=8
-            ))
-    
+        self.styles.add(ParagraphStyle(
+            name="GenAstraTitle",
+            parent=self.styles["Title"],
+            fontName=bold,
+            fontSize=23,
+            leading=29,
+            textColor=colors.HexColor("#243b68"),
+            alignment=TA_CENTER,
+            spaceAfter=8,
+        ))
+        self.styles.add(ParagraphStyle(
+            name="GenAstraHeading",
+            parent=self.styles["Heading1"],
+            fontName=bold,
+            fontSize=15,
+            leading=20,
+            textColor=colors.HexColor("#344f83"),
+            spaceBefore=10,
+            spaceAfter=8,
+        ))
+        self.styles.add(ParagraphStyle(
+            name="GenAstraBody",
+            parent=self.styles["BodyText"],
+            fontName=regular,
+            fontSize=9,
+            leading=13,
+            textColor=colors.HexColor("#202938"),
+            spaceAfter=5,
+            wordWrap="LTR",
+        ))
+        self.styles.add(ParagraphStyle(
+            name="GenAstraCode",
+            parent=self.styles["Code"],
+            fontName=regular,
+            fontSize=7,
+            leading=9,
+            textColor=colors.HexColor("#172033"),
+            backColor=colors.HexColor("#f2f5fa"),
+            borderColor=colors.HexColor("#d7deea"),
+            borderWidth=0.4,
+            borderPadding=6,
+            leftIndent=4,
+            rightIndent=4,
+            spaceBefore=4,
+            spaceAfter=7,
+        ))
+
+    def _paragraph(self, value, style="GenAstraBody", default=""):
+        return Paragraph(escape(_as_text(value, default)).replace("\n", "<br/>"), self.styles[style])
+
+    def _code_block(self, value):
+        return Preformatted(_wrapped_code(_as_text(value)), self.styles["GenAstraCode"])
+
     def generate_report(
         self,
         filename: str,
@@ -68,250 +135,136 @@ class PDFReportGenerator:
         intent_analysis: Optional[Dict] = None,
         error_analysis: Optional[Dict] = None,
         optimized_code: Optional[str] = None,
-        execution_result: Optional[Dict] = None
+        execution_result: Optional[Dict] = None,
     ) -> str:
-        """
-        Generate comprehensive PDF report
-        
-        Args:
-            filename: Output PDF filename
-            code: Original source code
-            language: Programming language
-            intent_analysis: Code intent analysis results
-            error_analysis: Error detection results
-            optimized_code: Optimized version of code
-            execution_result: Execution output
-            
-        Returns:
-            Path to generated PDF file
-        """
-        
-        doc = SimpleDocTemplate(filename, pagesize=letter)
-        story = []
-        
-        # Title Page
-        story.append(Paragraph("Gen Astra AI", self.styles['CustomTitle']))
-        story.append(Paragraph("Code Review Report", self.styles['Heading1']))
-        story.append(Spacer(1, 0.2*inch))
-        
-        # Metadata
-        date_str = datetime.now().strftime("%B %d, %Y at %I:%M %p")
-        story.append(Paragraph(f"Generated: {date_str}", self.styles['Normal']))
-        story.append(Paragraph(f"Language: {escape(str(language).upper())}", self.styles['Normal']))
-        story.append(Spacer(1, 0.3*inch))
-        
-        # Table of Contents
-        story.append(Paragraph("Table of Contents", self.styles['CustomHeading']))
-        toc_items = [
-            "1. Original Code",
-            "2. Code Intent Analysis",
-            "3. Error Detection",
-            "4. Optimized Code",
-            "5. Execution Results",
-            "6. Recommendations"
+        if not isinstance(filename, str) or not filename.strip():
+            raise ValueError("A destination filename is required.")
+        if not isinstance(code, str) or not code.strip():
+            raise ValueError("Source code is required to generate a report.")
+
+        destination = Path(filename)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        doc = SimpleDocTemplate(
+            str(destination),
+            pagesize=A4,
+            rightMargin=17 * mm,
+            leftMargin=17 * mm,
+            topMargin=16 * mm,
+            bottomMargin=16 * mm,
+            title="Gen Astra AI - Code Review Report",
+            author="Gen Astra AI",
+        )
+        story = [
+            self._paragraph("Gen Astra AI", "GenAstraTitle"),
+            self._paragraph("Code Review Report", "GenAstraHeading"),
+            self._paragraph(f"Generated: {datetime.now().astimezone().strftime('%d %b %Y, %I:%M %p %Z')}"),
+            self._paragraph(f"Language: {_as_text(language, 'Unknown').upper()}"),
+            Spacer(1, 5 * mm),
+            self._paragraph("Contents", "GenAstraHeading"),
         ]
-        for item in toc_items:
-            story.append(Paragraph(item, self.styles['Normal']))
-        
-        story.append(PageBreak())
-        
-        # 1. Original Code
-        story.append(Paragraph("1. Original Code", self.styles['CustomHeading']))
-        story.append(Spacer(1, 0.1*inch))
-        
-        # Format code with line numbers
-        code_lines = code.split('\n')
-        formatted_code = '\n'.join([f"{i+1:4d} | {line}" for i, line in enumerate(code_lines)])
-        story.append(Preformatted(formatted_code, self.styles['Code']))
-        story.append(Spacer(1, 0.2*inch))
-        
-        # 2. Intent Analysis
+        sections = ["Original source code"]
         if intent_analysis:
-            story.append(PageBreak())
-            story.append(Paragraph("2. Code Intent Analysis", self.styles['CustomHeading']))
-            story.append(Spacer(1, 0.1*inch))
-            
-            if 'purpose' in intent_analysis:
-                story.append(Paragraph("<b>Purpose:</b>", self.styles['Normal']))
-                story.append(Paragraph(escape(str(intent_analysis['purpose'])), self.styles['Normal']))
-                story.append(Spacer(1, 0.1*inch))
-            
-            if 'input' in intent_analysis:
-                story.append(Paragraph("<b>Expected Input:</b>", self.styles['Normal']))
-                story.append(Paragraph(escape(str(intent_analysis['input'])), self.styles['Normal']))
-                story.append(Spacer(1, 0.1*inch))
-            
-            if 'output' in intent_analysis:
-                story.append(Paragraph("<b>Expected Output:</b>", self.styles['Normal']))
-                story.append(Paragraph(escape(str(intent_analysis['output'])), self.styles['Normal']))
-                story.append(Spacer(1, 0.1*inch))
-            
-            if 'time_complexity' in intent_analysis:
-                story.append(Paragraph(
-                    f"<b>Time Complexity:</b> {escape(str(intent_analysis['time_complexity']))}",
-                    self.styles['Normal']
-                ))
-            
-            if 'space_complexity' in intent_analysis:
-                story.append(Paragraph(
-                    f"<b>Space Complexity:</b> {escape(str(intent_analysis['space_complexity']))}",
-                    self.styles['Normal']
-                ))
-        
-        # 3. Error Detection
+            sections.append("Code intent analysis")
         if error_analysis:
-            story.append(PageBreak())
-            story.append(Paragraph("3. Error Detection", self.styles['CustomHeading']))
-            story.append(Spacer(1, 0.1*inch))
-            
-            # Count total errors
-            total_errors = (
-                len(error_analysis.get('syntax_errors', [])) +
-                len(error_analysis.get('logical_errors', [])) +
-                len(error_analysis.get('runtime_errors', [])) +
-                len(error_analysis.get('security_issues', []))
-            )
-            
-            if total_errors == 0:
-                story.append(Paragraph(
-                    "✓ No critical errors detected",
-                    self.styles['Normal']
-                ))
-            else:
-                # Syntax errors
-                if error_analysis.get('syntax_errors'):
-                    story.append(Paragraph("<b>Syntax Errors:</b>", self.styles['Normal']))
-                    for err in error_analysis['syntax_errors']:
-                        if not isinstance(err, dict):
-                            err = {"error": str(err)}
-                        story.append(Paragraph(
-                            f"• Line {escape(str(err.get('line', '?')))}: {escape(str(err.get('error', 'Unknown')))}",
-                            self.styles['Normal']
-                        ))
-                        if 'fix' in err:
-                            story.append(Paragraph(
-                                f"  Fix: {escape(str(err['fix']))}",
-                                self.styles['Normal']
-                            ))
-                    story.append(Spacer(1, 0.1*inch))
-                
-                # Logical errors
-                if error_analysis.get('logical_errors'):
-                    story.append(Paragraph("<b>Logical Issues:</b>", self.styles['Normal']))
-                    for err in error_analysis['logical_errors']:
-                        if not isinstance(err, dict):
-                            err = {"error": str(err)}
-                        story.append(Paragraph(
-                            f"• Line {escape(str(err.get('line', '?')))}: {escape(str(err.get('error', 'Unknown')))}",
-                            self.styles['Normal']
-                        ))
-                        if 'fix' in err:
-                            story.append(Paragraph(
-                                f"  Fix: {escape(str(err['fix']))}",
-                                self.styles['Normal']
-                            ))
-                    story.append(Spacer(1, 0.1*inch))
-                
-                # Security findings
-                if error_analysis.get('security_issues'):
-                    story.append(Paragraph("<b>Security Findings:</b>", self.styles['Normal']))
-                    for err in error_analysis['security_issues']:
-                        if not isinstance(err, dict):
-                            err = {"error": str(err)}
-                        story.append(Paragraph(
-                            f"• Line {escape(str(err.get('line', '?')))}: {escape(str(err.get('error', 'Security concern')))}",
-                            self.styles['Normal']
-                        ))
-                        if err.get('fix'):
-                            story.append(Paragraph(
-                                f"  Mitigation: {escape(str(err['fix']))}",
-                                self.styles['Normal']
-                            ))
-
-                # Runtime errors
-                if error_analysis.get('runtime_errors'):
-                    story.append(Paragraph("<b>Runtime Risks:</b>", self.styles['Normal']))
-                    for err in error_analysis['runtime_errors']:
-                        if not isinstance(err, dict):
-                            err = {"error": str(err)}
-                        story.append(Paragraph(
-                            f"• Line {escape(str(err.get('line', '?')))}: {escape(str(err.get('error', 'Unknown')))}",
-                            self.styles['Normal']
-                        ))
-                        if 'fix' in err:
-                            story.append(Paragraph(
-                                f"  Fix: {escape(str(err['fix']))}",
-                                self.styles['Normal']
-                            ))
-        
-        # 4. Optimized Code
+            sections.append("Issue detection")
         if optimized_code:
-            story.append(PageBreak())
-            story.append(Paragraph("4. Optimized Code", self.styles['CustomHeading']))
-            story.append(Spacer(1, 0.1*inch))
-            
-            # optimized_code is now guaranteed to be a string
-            opt_lines = optimized_code.split('\n')
-            formatted_opt = '\n'.join([f"{i+1:4d} | {line}" for i, line in enumerate(opt_lines)])
-            story.append(Preformatted(formatted_opt, self.styles['Code']))
-        
-        # 5. Execution Results
+            sections.append("Suggested optimized code")
         if execution_result:
-            story.append(PageBreak())
-            story.append(Paragraph("5. Execution Results", self.styles['CustomHeading']))
-            story.append(Spacer(1, 0.1*inch))
-            
-            if execution_result.get('success'):
-                story.append(Paragraph("✓ Execution successful", self.styles['Normal']))
-                story.append(Spacer(1, 0.1*inch))
-                
-                if execution_result.get('output'):
-                    story.append(Paragraph("<b>Output:</b>", self.styles['Normal']))
-                    story.append(Preformatted(execution_result['output'], self.styles['Code']))
-            else:
-                story.append(Paragraph("✗ Execution failed", self.styles['Normal']))
-                story.append(Spacer(1, 0.1*inch))
-                
-                if execution_result.get('error'):
-                    story.append(Paragraph("<b>Error:</b>", self.styles['Normal']))
-                    story.append(Preformatted(execution_result['error'], self.styles['Code']))
-        
-        # 6. Recommendations
-        story.append(PageBreak())
-        story.append(Paragraph("6. Recommendations", self.styles['CustomHeading']))
-        story.append(Spacer(1, 0.1*inch))
-        
-        recommendations = [
-            "• Review and fix any syntax or logical errors identified",
-            "• Test the optimized code thoroughly before deployment",
-            "• Consider edge cases and input validation",
-            "• Add appropriate error handling and logging",
-            "• Write unit tests for critical functionality",
-            "• Document complex logic with comments",
-            "• Follow language-specific best practices and style guides"
-        ]
-        
-        for rec in recommendations:
-            story.append(Paragraph(rec, self.styles['Normal']))
-            story.append(Spacer(1, 0.05*inch))
-        
-        # Footer
-        story.append(Spacer(1, 0.3*inch))
-        story.append(Paragraph(
-            "Generated by Gen Astra AI - Your AI-Powered Code Review Assistant",
-            self.styles['Normal']
-        ))
-        
-        # Build PDF
-        doc.build(story)
-        
-        return filename
+            sections.append("Execution results")
+        sections.append("Recommendations")
+        for index, section in enumerate(sections, 1):
+            story.append(self._paragraph(f"{index}. {section}"))
+        story.extend([PageBreak(), self._paragraph("1. Original source code", "GenAstraHeading"), self._code_block(code)])
 
-# Global instance
+        if intent_analysis:
+            story.extend([PageBreak(), self._paragraph("Code intent analysis", "GenAstraHeading")])
+            for key, label in (
+                ("purpose", "Purpose"),
+                ("input", "Expected input"),
+                ("output", "Expected output"),
+                ("time_complexity", "Time complexity"),
+                ("space_complexity", "Space complexity"),
+                ("process", "How it works"),
+                ("assumptions", "Assumptions"),
+                ("confidence", "Confidence"),
+            ):
+                if intent_analysis.get(key) not in (None, "", [], {}):
+                    story.append(self._paragraph(f"{label}: {_as_text(intent_analysis[key])}"))
+
+        if error_analysis:
+            story.extend([PageBreak(), self._paragraph("Issue detection", "GenAstraHeading")])
+            issue_keys = (
+                ("syntax_errors", "Syntax issues"),
+                ("logical_errors", "Logic issues"),
+                ("runtime_errors", "Runtime risks"),
+                ("security_issues", "Security findings"),
+            )
+            total = sum(
+                len(error_analysis.get(key, []))
+                for key, _ in issue_keys
+                if isinstance(error_analysis.get(key), list)
+            )
+            story.append(self._paragraph(f"Findings reported: {total}"))
+            for key, label in issue_keys:
+                items = error_analysis.get(key, [])
+                if not isinstance(items, list):
+                    continue
+                if items:
+                    story.append(self._paragraph(label, "GenAstraHeading"))
+                for item in items[:50]:
+                    if not isinstance(item, dict):
+                        item = {"error": _as_text(item)}
+                    story.append(self._paragraph(
+                        f"Line {item.get('line', '?')} | {item.get('severity', 'unknown')}: {item.get('error', 'Finding')}"
+                    ))
+                    if item.get("fix"):
+                        story.append(self._paragraph(f"Suggested fix: {item['fix']}"))
+            if error_analysis.get("summary"):
+                story.append(self._paragraph(f"Summary: {error_analysis['summary']}"))
+
+        if optimized_code:
+            story.extend([
+                PageBreak(),
+                self._paragraph("Suggested optimized code", "GenAstraHeading"),
+                self._code_block(optimized_code),
+            ])
+
+        if execution_result:
+            story.extend([PageBreak(), self._paragraph("Execution results", "GenAstraHeading")])
+            success = bool(execution_result.get("success"))
+            story.append(self._paragraph("Status: completed successfully" if success else "Status: execution failed"))
+            if execution_result.get("output"):
+                story.append(self._paragraph("Program output", "GenAstraHeading"))
+                story.append(self._code_block(execution_result["output"]))
+            if execution_result.get("error"):
+                story.append(self._paragraph("Error details", "GenAstraHeading"))
+                story.append(self._code_block(execution_result["error"]))
+
+        story.extend([
+            PageBreak(),
+            self._paragraph("Recommendations", "GenAstraHeading"),
+        ])
+        for item in (
+            "Review and validate every suggested finding before changing source code.",
+            "Run unit tests and test important edge cases.",
+            "Check input validation, error handling and security boundaries.",
+            "Review optimized code for behavior changes before adoption.",
+            "Treat AI-generated findings as assistance, not proof of correctness.",
+        ):
+            story.append(self._paragraph(f"- {item}"))
+        story.append(Spacer(1, 8 * mm))
+        story.append(self._paragraph("Generated by Gen Astra AI - AI-powered code review workbench."))
+
+        doc.build(story)
+        if not destination.is_file() or destination.stat().st_size < 100:
+            raise RuntimeError("The PDF report was not written correctly.")
+        return str(destination)
+
+
 _pdf_generator = None
 
+
 def get_pdf_generator() -> PDFReportGenerator:
-    """Get or create global PDF generator instance"""
     global _pdf_generator
     if _pdf_generator is None:
         _pdf_generator = PDFReportGenerator()
