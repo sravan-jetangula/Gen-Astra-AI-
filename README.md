@@ -21,7 +21,7 @@ Gen Astra AI is a developer-assistance workbench for explaining, reviewing, impr
 |---|---|
 | Web application | Streamlit |
 | Identity | Local email/password registration; PBKDF2-HMAC-SHA256 password hashing |
-| AI analysis | Groq Chat Completions with bounded input and validated JSON |
+| AI analysis | xAI Grok Chat Completions (preferred), with optional Groq compatibility; one request per full review |
 | Execution | Docker runner with no network, non-root UID and resource limits |
 | Persistence | SQLite with user-scoped history and account records |
 | Reporting | ReportLab |
@@ -35,7 +35,7 @@ Run from the repository root:
 5. Start the app with `python -m streamlit run app.py`.
 6. Open http://localhost:8501 and use **Create account**.
 
-The AI analysis and code assistant require a valid `GROQ_API_KEY`. Set it in your environment or the hosting provider's secret manager, then restart/redeploy the app. `GROQ_MODEL` is optional; if set, it must name a model available to that Groq account. The app now reports provider status codes (including quota and model errors) rather than masking them behind a generic message.
+The AI analysis and code assistant use xAI Grok when `XAI_API_KEY` is configured (default model: `grok-4.7`). Set the key in your environment or hosting secret manager. A full review requests intent, findings, optimized code and a model-written summary in one provider call. If no xAI key is configured, the app can use `GROQ_API_KEY` with `GROQ_MODEL` as a compatibility provider. The dashboard reports provider configuration and Docker sandbox readiness. Provider credentials are never stored in source code.
 
 Code execution requires a working Docker daemon and the `gen-astra-sandbox:latest` image on the same host that runs Streamlit. Many managed app hosts do not expose a Docker daemon; on those hosts, execution will remain safely unavailable until a separate sandbox service is configured. PDF export does not require Docker.
 
@@ -55,7 +55,7 @@ Docker isolation reduces risk but is not a guarantee against container escapes. 
 - `GENASTRA_SANDBOX_IMAGE`: Optional Docker image tag.
 
 ## Tests
-Run `python -m unittest discover -s tests -v`. The regression suite covers account authentication, Groq request compatibility/error diagnostics, PDF export with Unicode/markup, and the explicit Docker-unavailable path. GitHub Actions builds the sandbox image and runs unit and Docker integration tests.
+Run `python -m unittest discover -s tests -v`. The regression suite covers account authentication, Grok single-request review behavior, Groq compatibility/error diagnostics, PDF export with Unicode/markup, sandbox readiness diagnostics and Docker execution integration. GitHub Actions builds the sandbox image and runs unit and Docker integration tests.
 
 ## Remaining production work
 - Managed identity with email verification, password reset, MFA and session controls.
