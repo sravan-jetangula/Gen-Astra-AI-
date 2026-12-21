@@ -56,6 +56,11 @@ def show():
             st.rerun()
 
     st.caption(f"Signed in as {st.session_state.get('user_name', 'User')} · {st.session_state.get('user_email', '')}")
+    ai_service = get_ai_service()
+    ai_status = f"{ai_service.provider} · {ai_service.model}" if ai_service.client else (ai_service.last_error or "AI provider unavailable")
+    sandbox_status = get_executor().diagnostics()
+    sandbox_label = "Ready" if sandbox_status["ready"] else sandbox_status["detail"]
+    st.caption(f"AI provider: {ai_status}  |  Code sandbox: {sandbox_label}")
     st.markdown("---")
 
     # History Toggle Button (always visible)
