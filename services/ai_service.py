@@ -25,23 +25,30 @@ log = logging.getLogger(__name__)
 MAX_CODE_CHARS = 20_000
 MAX_CHAT_CHARS = 4_000
 
+
+def _get_setting(name: str, default: str = "") -> str:
+    """Read deployment environment variables first, then Streamlit secrets."""
+    value = os.getenv(name)
+    if value:
+        return str(value).strip()
+    try:
+        value = st.secrets.get(name, default)
+    except Exception:
+        value = default
+    return str(value or default).strip()
+
+
 class AIService:
     def __init__(self):
         self.client = None
         self.provider = None
         self.last_error = None
         self.last_error_code = None
-        xai_key = os.getenv("XAI_API_KEY")
-        groq_key = os.getenv("GROQ_API_KEY")
-        if not xai_key and not groq_key:
-            try:
-                xai_key = st.secrets.get("XAI_API_KEY")
-                groq_key = st.secrets.get("GROQ_API_KEY")
-            except Exception:
-                pass
+        xai_key = _get_setting("XAI_API_KEY")
+        groq_key = _get_setting("GROQ_API_KEY")
         if xai_key:
             self.provider = "xAI Grok"
-            self.model = os.getenv("XAI_MODEL", "grok-4.7").strip()
+            self.model = _get_setting("XAI_MODEL", "grok-4.7")
             if OpenAI is None:
                 self.last_error = "The OpenAI-compatible SDK is missing. Install requirements.txt."
             else:
@@ -51,7 +58,7 @@ class AIService:
                     self.last_error = f"Could not initialize xAI client: {type(exc).__name__}."
         elif groq_key:
             self.provider = "Groq"
-            self.model = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b").strip()
+            self.model = _get_setting("GROQ_MODEL", "openai/gpt-oss-120b")
             if Groq is None:
                 self.last_error = "The Groq SDK is missing. Install requirements.txt."
             else:
@@ -72,21 +79,45 @@ class AIService:
             raise ValueError(f"Source code exceeds the {MAX_CODE_CHARS:,}-character limit.")
         return code
 
+    @staticmethod
+    def _provider_error_code(exc: Exception) -> str:
+        """Extract a structured provider error code without depending on SDK internals."""
+        body = getattr(exc, "body", None)
+        if isinstance(body, dict):
+            error = body.get("error", body)
+            if isinstance(error, dict):
+                return str(error.get("code") or "")
+        return ""
+
     def _set_provider_error(self, exc: Exception):
         status = getattr(exc, "status_code", None)
+        code = self._provider_error_code(exc)
         msg = str(getattr(exc, "message", None) or exc)
         msg = re.sub(r"(?i)(api[_ -]?key|authorization)\s*[:=]\s*\S+", r"\1=[redacted]", msg)[:600]
-        if status == 429:
+        if code == "model_permission_blocked_project":
+            advice = (
+                "This API key is valid, but this model is blocked by the selected Groq project. "
+                "Enable the model in Groq Console → Settings → Projects → Limits, or configure "
+                "GROQ_MODEL to a model allowed by that project. This is not an invalid-key error."
+            )
+        elif code == "model_permission_blocked_org":
+            advice = (
+                "This model is blocked by the Groq organization policy. An organization owner "
+                "must allow it in Groq Console → Settings → Organization → Limits."
+            )
+        elif status == 429:
             advice = "Rate limit or account quota reached. Check provider usage and billing limits."
-        elif status in (401, 403):
-            advice = "The API key is invalid or does not have access to this model."
+        elif status == 401:
+            advice = "The API key is invalid or expired. Check the deployment secret."
+        elif status == 403:
+            advice = "The provider denied this request. Check model permissions and account access."
         elif status == 404:
             advice = "The configured model was not found. Check XAI_MODEL/GROQ_MODEL."
         elif status and status >= 500:
             advice = "The AI provider is temporarily unavailable."
         else:
             advice = "Check the API key, model setting and network connection."
-        self.last_error_code = str(status) if status else None
+        self.last_error_code = code or (str(status) if status else None)
         self.last_error = f"{self.provider} API error{f' {status}' if status else ''}: {msg} {advice}"
 
     def _complete(self, messages: List[Dict], json_mode: bool = False, max_tokens: int = 4500) -> Optional[str]:
@@ -108,23 +139,47 @@ class AIService:
             args["response_format"] = {"type": "json_object"}
         try:
             response = self.client.chat.completions.create(**args)
-            choices = getattr(response, "choices", None) or []
-            if not choices:
-                self.last_error = f"{self.provider} returned an empty response."
-                return None
-            message = choices[0].message
-            content = getattr(message, "content", None)
-            if not content or not str(content).strip():
-                refusal = getattr(message, "refusal", None)
-                self.last_error = f"{self.provider} returned no usable content: {str(refusal or 'empty response')[:250]}"
-                return None
-            self.last_error = None
-            self.last_error_code = None
-            return str(content).strip()
         except Exception as exc:
             log.exception("%s request failed", self.provider)
-            self._set_provider_error(exc)
+            code = self._provider_error_code(exc)
+            fallback_model = _get_setting("GROQ_FALLBACK_MODEL", "openai/gpt-oss-20b")
+            if (
+                self.provider == "Groq"
+                and code in {"model_permission_blocked_project", "model_permission_blocked_org"}
+                and fallback_model
+                and fallback_model != self.model
+            ):
+                log.warning("Groq model %s is blocked; trying configured fallback %s", self.model, fallback_model)
+                try:
+                    fallback_args = dict(args)
+                    fallback_args["model"] = fallback_model
+                    response = self.client.chat.completions.create(**fallback_args)
+                    self.model = fallback_model
+                except Exception as fallback_exc:
+                    log.exception("Groq fallback model request failed")
+                    self._set_provider_error(fallback_exc)
+                    self.last_error = (
+                        f"Primary model '{args['model']}' is blocked and fallback model "
+                        f"'{fallback_model}' also failed. {self.last_error}"
+                    )
+                    return None
+            else:
+                self._set_provider_error(exc)
+                return None
+
+        choices = getattr(response, "choices", None) or []
+        if not choices:
+            self.last_error = f"{self.provider} returned an empty response."
             return None
+        message = choices[0].message
+        content = getattr(message, "content", None)
+        if not content or not str(content).strip():
+            refusal = getattr(message, "refusal", None)
+            self.last_error = f"{self.provider} returned no usable content: {str(refusal or 'empty response')[:250]}"
+            return None
+        self.last_error = None
+        self.last_error_code = None
+        return str(content).strip()
 
     @staticmethod
     def _parse_object(raw: Optional[str]) -> Optional[Dict]:
