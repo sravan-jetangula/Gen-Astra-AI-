@@ -10,7 +10,7 @@ import hashlib
 import logging
 from datetime import datetime
 
-from services.groq_service import get_groq_service
+from services.ai_service import get_ai_service
 from services.executor import get_executor
 from services.pdf_generator import get_pdf_generator
 from services.history import get_history_manager
@@ -278,79 +278,58 @@ def show_main_content():
 # ---------------- Analysis, Execution, PDF, Chatbot Functions ----------------
 
 def perform_analysis(code: str, language: str):
-    # Never leave a previous review visible as if it belonged to this submission.
+    """Run the complete review through one provider request and persist the model summary."""
     st.session_state.analysis_result = {}
     st.session_state.optimized_code = None
-    groq_service = get_groq_service()
-    if not groq_service.client:
-        st.error(groq_service.last_error or "The AI provider is not configured. Check GROQ_API_KEY in your app secrets.")
+    ai_service = get_ai_service()
+    if not ai_service.client:
+        st.error(ai_service.last_error or "AI provider is not configured.")
         return
 
-    with st.spinner("🔍 Analyzing code with AI..."):
+    with st.spinner(f"Reviewing code with {ai_service.provider}..."):
         try:
-            intent = groq_service.analyze_code_intent(code, language)
-            # Stop after the first provider/format failure. Continuing to make
-            # calls after a 429 or invalid key only burns more quota.
-            if groq_service.last_error:
-                errors = optimized = None
-            else:
-                errors = groq_service.detect_errors(code, language)
-                if groq_service.last_error:
-                    optimized = None
-                else:
-                    optimized = groq_service.optimize_code(code, language)
+            result = ai_service.analyze_full_code(code, language)
         except ValueError as exc:
             st.error(str(exc))
             return
         except Exception:
-            logger.exception("Unexpected analysis pipeline failure")
-            st.error("The analysis pipeline encountered an unexpected error. Check the application logs and try again.")
+            logger.exception("Unexpected AI review pipeline failure")
+            st.error("The review failed unexpectedly. Check application logs for the request trace.")
             return
 
-        if intent is None and errors is None and optimized is None:
-            st.error(groq_service.last_error or "The AI provider returned no usable analysis.")
-            return
+    if result is None:
+        st.error(ai_service.last_error or "The AI provider returned no usable review.")
+        return
 
-        st.session_state.execution_output = {}
-        st.session_state.analysis_result = {
-            'intent': intent,
-            'errors': errors,
-            'optimized': optimized
-        }
+    st.session_state.execution_output = {}
+    st.session_state.analysis_result = result
+    st.session_state.review_summary = result.get("summary", "")
+    if result.get("optimized"):
+        st.session_state.optimized_code = result["optimized"]
 
-        if optimized:
-            st.session_state.optimized_code = optimized
+    try:
+        get_history_manager().add_review(
+            user_id=st.session_state.get("user_id", "unknown"),
+            filename=st.session_state.current_filename,
+            language=language,
+            original_code=code,
+            review_summary=result.get("summary") or "The model did not return a summary.",
+            intent_analysis=result.get("intent"),
+            errors=result.get("errors"),
+            optimized_code=result.get("optimized", {}).get("code") if isinstance(result.get("optimized"), dict) else None,
+        )
+    except Exception:
+        logger.exception("Could not save AI review history")
+        st.warning("Review completed, but saving it to history failed.")
 
-        history_manager = get_history_manager()
-        user_id = st.session_state.get('user_id', 'unknown')
-        try:
-            history_manager.add_review(
-                user_id=user_id,
-                filename=st.session_state.current_filename,
-                language=language,
-                original_code=code,
-                review_summary=groq_service.generate_review_summary(intent, errors, optimized),
-                intent_analysis=intent,
-                errors=errors,
-                optimized_code=optimized.get('code') if isinstance(optimized, dict) else None
-            )
-        except Exception as e:
-            st.warning(f"Could not save to history: {str(e)}")
-
-        failed_sections = [
-            name for name, value in (
-                ("intent analysis", intent),
-                ("issue detection", errors),
-                ("optimization", optimized),
-            ) if value is None
-        ]
-        if failed_sections:
-            st.warning("Partial analysis completed. Unavailable sections: " + ", ".join(failed_sections))
-            if groq_service.last_error:
-                st.error(groq_service.last_error)
-        else:
-            st.success("Analysis completed. Review the suggestions before applying changes.")
-        st.rerun()
+    missing = [key for key in ("intent", "errors", "optimized", "summary") if not result.get(key)]
+    if missing:
+        st.warning("The review is partial. Missing sections: " + ", ".join(missing))
+        if ai_service.last_error:
+            st.error(ai_service.last_error)
+    else:
+        st.success(f"Review completed by {ai_service.provider}. The summary was generated by the model.")
+    st.rerun()
 
 
 def display_analysis_results():
@@ -563,7 +542,7 @@ def show_chatbot():
         if not st.session_state.current_code.strip():
             st.warning("Please load some code first")
         else:
-            groq_service = get_groq_service()
+            groq_service = get_ai_service()
             if not groq_service.client:
                 st.error(groq_service.last_error or "AI service is not configured.")
             else:
