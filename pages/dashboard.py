@@ -334,6 +334,9 @@ def perform_analysis(code: str, language: str):
 
 def display_analysis_results():
     result = st.session_state.analysis_result
+    if result.get('summary'):
+        st.markdown('### AI Review Summary')
+        st.info(result['summary'])
 
     tab1, tab2, tab3 = st.tabs(["📋 Intent Analysis", "🔍 Error Detection", "⚡ Optimized Code"])
 
