@@ -29,6 +29,32 @@ class CodeExecutor:
         self.timeout = max(1, min(int(timeout), 15))
         self.max_output_size = MAX_OUTPUT_BYTES
 
+    def diagnostics(self) -> Dict:
+        """Report sandbox readiness without executing user code."""
+        if not shutil.which("docker"):
+            return {"ready": False, "detail": "Docker CLI is not installed on the app host."}
+        try:
+            daemon = subprocess.run(
+                ["docker", "info", "--format", "{{.ServerVersion}}"],
+                stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                timeout=4, check=False, env=os.environ.copy(),
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return {"ready": False, "detail": "Docker daemon did not respond."}
+        if daemon.returncode != 0:
+            return {"ready": False, "detail": "Docker CLI is installed, but the Docker daemon is unavailable."}
+        try:
+            image = subprocess.run(
+                ["docker", "image", "inspect", IMAGE, "--format", "{{.Id}}"],
+                stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                timeout=4, check=False, env=os.environ.copy(),
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return {"ready": False, "detail": "Could not inspect the sandbox image."}
+        if image.returncode != 0:
+            return {"ready": False, "detail": f"Sandbox image '{IMAGE}' is missing. Build it with docker build -f Dockerfile.sandbox -t {IMAGE} ."}
+        return {"ready": True, "detail": f"Docker {daemon.stdout.strip()} · sandbox image ready"}
+
     @staticmethod
     def _failure(message: str, returncode: int = -1) -> Dict:
         return {

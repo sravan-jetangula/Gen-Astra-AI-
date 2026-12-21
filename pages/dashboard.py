@@ -7,14 +7,17 @@ import streamlit as st
 import tempfile
 import os
 import hashlib
+import logging
 from datetime import datetime
 
-from services.groq_service import get_groq_service
+from services.ai_service import get_ai_service
 from services.executor import get_executor
 from services.pdf_generator import get_pdf_generator
 from services.history import get_history_manager
 from utils.language_detector import detect_language, get_language_display_name, get_language_icon
 from utils.session import clear_session, add_chat_message, clear_chat_history
+
+logger = logging.getLogger(__name__)
 
 # Initialize session state variables
 if 'show_history' not in st.session_state:
@@ -53,6 +56,11 @@ def show():
             st.rerun()
 
     st.caption(f"Signed in as {st.session_state.get('user_name', 'User')} · {st.session_state.get('user_email', '')}")
+    ai_service = get_ai_service()
+    ai_status = f"{ai_service.provider} · {ai_service.model}" if ai_service.client else (ai_service.last_error or "AI provider unavailable")
+    sandbox_status = get_executor().diagnostics()
+    sandbox_label = "Ready" if sandbox_status["ready"] else sandbox_status["detail"]
+    st.caption(f"AI provider: {ai_status}  |  Code sandbox: {sandbox_label}")
     st.markdown("---")
 
     # History Toggle Button (always visible)
@@ -275,69 +283,65 @@ def show_main_content():
 # ---------------- Analysis, Execution, PDF, Chatbot Functions ----------------
 
 def perform_analysis(code: str, language: str):
-    # Never leave a previous review visible as if it belonged to this submission.
+    """Run the complete review through one provider request and persist the model summary."""
     st.session_state.analysis_result = {}
     st.session_state.optimized_code = None
-    groq_service = get_groq_service()
-    if not groq_service.client:
-        st.error("⚠️ Groq API not configured. Please set GROQ_API_KEY environment variable.")
+    ai_service = get_ai_service()
+    if not ai_service.client:
+        st.error(ai_service.last_error or "AI provider is not configured.")
         return
 
-    with st.spinner("🔍 Analyzing code with AI..."):
+    with st.spinner(f"Reviewing code with {ai_service.provider}..."):
         try:
-            intent = groq_service.analyze_code_intent(code, language)
-            errors = groq_service.detect_errors(code, language)
-            optimized = groq_service.optimize_code(code, language)
+            result = ai_service.analyze_full_code(code, language)
         except ValueError as exc:
             st.error(str(exc))
             return
-
-        if intent is None and errors is None and optimized is None:
-            st.error(groq_service.last_error or "The AI provider returned no usable analysis.")
+        except Exception:
+            logger.exception("Unexpected AI review pipeline failure")
+            st.error("The review failed unexpectedly. Check application logs for the request trace.")
             return
 
-        st.session_state.execution_output = {}
-        st.session_state.analysis_result = {
-            'intent': intent,
-            'errors': errors,
-            'optimized': optimized
-        }
+    if result is None:
+        st.error(ai_service.last_error or "The AI provider returned no usable review.")
+        return
 
-        if optimized:
-            st.session_state.optimized_code = optimized
+    st.session_state.execution_output = {}
+    st.session_state.analysis_result = result
+    st.session_state.review_summary = result.get("summary", "")
+    if result.get("optimized"):
+        st.session_state.optimized_code = result["optimized"]
 
-        history_manager = get_history_manager()
-        user_id = st.session_state.get('user_id', 'unknown')
-        try:
-            history_manager.add_review(
-                user_id=user_id,
-                filename=st.session_state.current_filename,
-                language=language,
-                original_code=code,
-                review_summary=groq_service.generate_review_summary(intent, errors, optimized),
-                intent_analysis=intent,
-                errors=errors,
-                optimized_code=optimized.get('code') if isinstance(optimized, dict) else None
-            )
-        except Exception as e:
-            st.warning(f"Could not save to history: {str(e)}")
+    try:
+        get_history_manager().add_review(
+            user_id=st.session_state.get("user_id", "unknown"),
+            filename=st.session_state.current_filename,
+            language=language,
+            original_code=code,
+            review_summary=result.get("summary") or "The model did not return a summary.",
+            intent_analysis=result.get("intent"),
+            errors=result.get("errors"),
+            optimized_code=result.get("optimized", {}).get("code") if isinstance(result.get("optimized"), dict) else None,
+        )
+    except Exception:
+        logger.exception("Could not save AI review history")
+        st.warning("Review completed, but saving it to history failed.")
 
-        failed_sections = [
-            name for name, value in (
-                ("intent analysis", intent),
-                ("issue detection", errors),
-                ("optimization", optimized),
-            ) if value is None
-        ]
-        if failed_sections:
-            st.warning("Partial analysis completed. Unavailable sections: " + ", ".join(failed_sections))
-        else:
-            st.success("Analysis completed. Review the suggestions before applying changes.")
-        st.rerun()
+    missing = [key for key in ("intent", "errors", "optimized", "summary") if not result.get(key)]
+    if missing:
+        st.warning("The review is partial. Missing sections: " + ", ".join(missing))
+        if ai_service.last_error:
+            st.error(ai_service.last_error)
+    else:
+        st.success(f"Review completed by {ai_service.provider}. The summary was generated by the model.")
+    st.rerun()
 
 
 def display_analysis_results():
     result = st.session_state.analysis_result
+    if result.get('summary'):
+        st.markdown('### AI Review Summary')
+        st.info(result['summary'])
 
     tab1, tab2, tab3 = st.tabs(["📋 Intent Analysis", "🔍 Error Detection", "⚡ Optimized Code"])
 
@@ -479,51 +483,54 @@ def display_execution_results():
 
 
 def generate_pdf_report():
-    pdf_generator = get_pdf_generator()
+    pdf_path = None
     with st.spinner("📄 Generating PDF report..."):
         try:
-            with tempfile.NamedTemporaryFile(delete=False, suffix='.pdf') as tmp:
+            with tempfile.NamedTemporaryFile(delete=False, suffix=".pdf") as tmp:
                 pdf_path = tmp.name
 
-            analysis = st.session_state.get('analysis_result', {})
-            execution = st.session_state.get('execution_output')
+            analysis = st.session_state.get("analysis_result") or {}
+            execution = st.session_state.get("execution_output") or None
+            optimized_data = analysis.get("optimized")
+            if isinstance(optimized_data, dict):
+                optimized_code_str = optimized_data.get("code")
+            elif isinstance(optimized_data, str):
+                optimized_code_str = optimized_data
+            else:
+                optimized_code_str = None
 
-            optimized_data = analysis.get('optimized')
-            optimized_code_str = None
-            if optimized_data:
-                if isinstance(optimized_data, dict):
-                    optimized_code_str = optimized_data.get('code', '')
-                elif isinstance(optimized_data, str):
-                    optimized_code_str = optimized_data
-
-            pdf_generator.generate_report(
+            get_pdf_generator().generate_report(
                 filename=pdf_path,
-                code=st.session_state.current_code,
-                language=st.session_state.current_language,
-                intent_analysis=analysis.get('intent'),
-                error_analysis=analysis.get('errors'),
+                code=st.session_state.get("current_code", ""),
+                language=st.session_state.get("current_language", "unknown"),
+                intent_analysis=analysis.get("intent"),
+                error_analysis=analysis.get("errors"),
                 optimized_code=optimized_code_str,
-                execution_result=execution
+                execution_result=execution,
             )
 
-            with open(pdf_path, 'rb') as f:
-                pdf_data = f.read()
-
-            os.unlink(pdf_path)
+            with open(pdf_path, "rb") as report_file:
+                pdf_data = report_file.read()
+            if not pdf_data.startswith(b"%PDF"):
+                raise RuntimeError("The generated file is not a valid PDF document.")
 
             st.download_button(
                 label="📥 Download PDF Report",
                 data=pdf_data,
-                file_name=f"code_review_{datetime.now().strftime('%Y%m%d_%H%M%S')}.pdf",
+                file_name=f"gen_astra_code_review_{datetime.now().strftime('%Y%m%d_%H%M%S')}.pdf",
                 mime="application/pdf",
-                use_container_width=True
+                use_container_width=True,
             )
-            st.success("✅ PDF report generated!")
-
-        except Exception as e:
-            st.error(f"Error generating PDF: {str(e)}")
-            import traceback
-            st.code(traceback.format_exc())
+            st.success("PDF report is ready to download.")
+        except Exception as exc:
+            logger.exception("PDF report generation failed")
+            st.error(f"Could not generate the PDF report ({type(exc).__name__}). Please retry. If it continues, check the app logs.")
+        finally:
+            if pdf_path:
+                try:
+                    os.unlink(pdf_path)
+                except OSError:
+                    logger.warning("Could not remove temporary PDF file: %s", pdf_path)
 
 
 def show_chatbot():
@@ -543,9 +550,9 @@ def show_chatbot():
         if not st.session_state.current_code.strip():
             st.warning("Please load some code first")
         else:
-            groq_service = get_groq_service()
+            groq_service = get_ai_service()
             if not groq_service.client:
-                st.error("⚠️ AI service not available")
+                st.error(groq_service.last_error or "AI service is not configured.")
             else:
                 with st.spinner("🤖 Thinking..."):
                     previous_messages = list(st.session_state.chat_history)
@@ -555,12 +562,13 @@ def show_chatbot():
                         user_query,
                         previous_messages
                     )
-                    add_chat_message('user', user_query)
+                    add_chat_message("user", user_query)
                     if response:
-                        add_chat_message('assistant', response)
+                        add_chat_message("assistant", response)
+                        st.rerun()
                     else:
+                        # Keep the error visible; rerunning immediately would erase it.
                         st.error(groq_service.last_error or "Failed to get a response from the AI provider.")
-                    st.rerun()
 
     if st.session_state.chat_history:
         if st.button("🗑️ Clear Chat", use_container_width=True):

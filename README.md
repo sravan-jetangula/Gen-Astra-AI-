@@ -1,6 +1,6 @@
 # Gen Astra AI — AI Code Review Workbench
 
-Gen Astra AI is a developer-assistance workbench for explaining, reviewing, improving and safely previewing code. It combines a Streamlit interface, email/password accounts, Groq-powered structured analysis, user-scoped review history, PDF exports and an isolated Docker execution runner.
+Gen Astra AI is a developer-assistance workbench for explaining, reviewing, improving and safely previewing code. It combines a Streamlit interface, email/password accounts, xAI Grok-first structured analysis (with optional Groq compatibility), user-scoped review history, PDF exports and an isolated Docker execution runner.
 
 > **Maturity and security notice:** This is a portfolio-grade MVP, not a certified SAST product or production multi-tenant SaaS. Account passwords are stored as salted PBKDF2-HMAC-SHA256 hashes. Account and history stores use local SQLite for single-instance deployments. Do not upload secrets, proprietary source or regulated data.
 
@@ -30,9 +30,14 @@ Gen Astra AI is a developer-assistance workbench for explaining, reviewing, impr
 Run from the repository root:
 1. Create and activate a Python virtual environment.
 2. Install dependencies with `python -m pip install -r requirements.txt`.
-3. Set `GROQ_API_KEY` in your environment.
-4. Start the app with `python -m streamlit run app.py`.
-5. Open http://localhost:8501 and use **Create account**.
+3. Set `XAI_API_KEY` in your environment (or `GROQ_API_KEY` for compatibility mode).
+4. (Optional, for code execution) Start Docker Desktop and build the sandbox image: `docker build -f Dockerfile.sandbox -t gen-astra-sandbox:latest .`.
+5. Start the app with `python -m streamlit run app.py`.
+6. Open http://localhost:8501 and use **Create account**.
+
+The AI analysis and code assistant require a valid `GROQ_API_KEY`. Set it in your environment or the hosting provider's secret manager, then restart/redeploy the app. `GROQ_MODEL` is optional; if set, it must name a model available to that Groq account. The app now reports provider status codes (including quota and model errors) rather than masking them behind a generic message.
+
+Code execution requires a working Docker daemon and the `gen-astra-sandbox:latest` image on the same host that runs Streamlit. Many managed app hosts do not expose a Docker daemon; on those hosts, execution will remain safely unavailable until a separate sandbox service is configured. PDF export does not require Docker.
 
 Never put API keys in source code or commit them to Git.
 
@@ -50,7 +55,7 @@ Docker isolation reduces risk but is not a guarantee against container escapes. 
 - `GENASTRA_SANDBOX_IMAGE`: Optional Docker image tag.
 
 ## Tests
-Run `python -m unittest discover -s tests -v`. GitHub Actions builds the sandbox image and runs unit and Docker integration tests.
+Run `python -m unittest discover -s tests -v`. The regression suite covers account authentication, Groq request compatibility/error diagnostics, PDF export with Unicode/markup, and the explicit Docker-unavailable path. GitHub Actions builds the sandbox image and runs unit and Docker integration tests.
 
 ## Remaining production work
 - Managed identity with email verification, password reset, MFA and session controls.
