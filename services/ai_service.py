@@ -25,23 +25,30 @@ log = logging.getLogger(__name__)
 MAX_CODE_CHARS = 20_000
 MAX_CHAT_CHARS = 4_000
 
+
+def _get_setting(name: str, default: str = "") -> str:
+    """Read deployment environment variables first, then Streamlit secrets."""
+    value = os.getenv(name)
+    if value:
+        return str(value).strip()
+    try:
+        value = st.secrets.get(name, default)
+    except Exception:
+        value = default
+    return str(value or default).strip()
+
+
 class AIService:
     def __init__(self):
         self.client = None
         self.provider = None
         self.last_error = None
         self.last_error_code = None
-        xai_key = os.getenv("XAI_API_KEY")
-        groq_key = os.getenv("GROQ_API_KEY")
-        if not xai_key and not groq_key:
-            try:
-                xai_key = st.secrets.get("XAI_API_KEY")
-                groq_key = st.secrets.get("GROQ_API_KEY")
-            except Exception:
-                pass
+        xai_key = _get_setting("XAI_API_KEY")
+        groq_key = _get_setting("GROQ_API_KEY")
         if xai_key:
             self.provider = "xAI Grok"
-            self.model = os.getenv("XAI_MODEL", "grok-4.7").strip()
+            self.model = _get_setting("XAI_MODEL", "grok-4.7")
             if OpenAI is None:
                 self.last_error = "The OpenAI-compatible SDK is missing. Install requirements.txt."
             else:
@@ -51,7 +58,7 @@ class AIService:
                     self.last_error = f"Could not initialize xAI client: {type(exc).__name__}."
         elif groq_key:
             self.provider = "Groq"
-            self.model = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b").strip()
+            self.model = _get_setting("GROQ_MODEL", "openai/gpt-oss-120b")
             if Groq is None:
                 self.last_error = "The Groq SDK is missing. Install requirements.txt."
             else:
@@ -135,7 +142,7 @@ class AIService:
         except Exception as exc:
             log.exception("%s request failed", self.provider)
             code = self._provider_error_code(exc)
-            fallback_model = os.getenv("GROQ_FALLBACK_MODEL", "openai/gpt-oss-20b").strip()
+            fallback_model = _get_setting("GROQ_FALLBACK_MODEL", "openai/gpt-oss-20b")
             if (
                 self.provider == "Groq"
                 and code in {"model_permission_blocked_project", "model_permission_blocked_org"}
