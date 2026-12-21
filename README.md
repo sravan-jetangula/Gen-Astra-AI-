@@ -1,6 +1,6 @@
 # Gen Astra AI — AI Code Review Workbench
 
-Gen Astra AI is a developer-assistance workbench for explaining, reviewing, improving and safely previewing code. It combines a Streamlit interface, email/password accounts, Groq-powered structured analysis, user-scoped review history, PDF exports and an isolated Docker execution runner.
+Gen Astra AI is a developer-assistance workbench for explaining, reviewing, improving and safely previewing code. It combines a Streamlit interface, email/password accounts, xAI Grok-first structured analysis (with optional Groq compatibility), user-scoped review history, PDF exports and an isolated Docker execution runner.
 
 > **Maturity and security notice:** This is a portfolio-grade MVP, not a certified SAST product or production multi-tenant SaaS. Account passwords are stored as salted PBKDF2-HMAC-SHA256 hashes. Account and history stores use local SQLite for single-instance deployments. Do not upload secrets, proprietary source or regulated data.
 
