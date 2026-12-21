@@ -30,7 +30,7 @@ Gen Astra AI is a developer-assistance workbench for explaining, reviewing, impr
 Run from the repository root:
 1. Create and activate a Python virtual environment.
 2. Install dependencies with `python -m pip install -r requirements.txt`.
-3. Set `GROQ_API_KEY` in your environment.
+3. Set `XAI_API_KEY` in your environment (or `GROQ_API_KEY` for compatibility mode).
 4. (Optional, for code execution) Start Docker Desktop and build the sandbox image: `docker build -f Dockerfile.sandbox -t gen-astra-sandbox:latest .`.
 5. Start the app with `python -m streamlit run app.py`.
 6. Open http://localhost:8501 and use **Create account**.
