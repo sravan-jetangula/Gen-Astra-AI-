@@ -140,3 +140,31 @@ hr { border-color: var(--ga-border) !important; }
   .block-container { padding: 1rem 1rem 2rem; }
   .landing-hero { padding: 3rem 1rem; }
 }
+
+/* Focused product landing page */
+.landing-hero {
+  max-width: 1040px;
+  margin: 1.25rem auto 2.6rem;
+  padding: 4.4rem 2.5rem 3.8rem;
+  text-align: left;
+  border: 1px solid rgba(157,177,232,.28);
+  background:
+    radial-gradient(circle at 82% 15%, rgba(101,122,207,.28), transparent 34%),
+    linear-gradient(135deg, rgba(30,48,79,.96), rgba(13,22,37,.98));
+  box-shadow: 0 24px 80px rgba(0,0,0,.22);
+}
+.landing-hero .eyebrow { letter-spacing: .14em; color: #b8c7ff; }
+.landing-hero h1 { font-size: clamp(2.7rem, 6vw, 4.8rem); line-height: 1.04; letter-spacing: -.045em; }
+.landing-hero p { max-width: 720px; font-size: 1.12rem; line-height: 1.75; color: #d2dced !important; }
+.hero-pills { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: 1.5rem; }
+.hero-pills span { border: 1px solid #52658a; background: rgba(13,24,42,.55); color: #e4eaff; padding: .45rem .8rem; border-radius: 999px; font-size: .82rem; }
+.feature-card { min-height: 190px; padding: 1.5rem; background: linear-gradient(155deg, #192942, #111c2d); }
+.feature-number { color: #aebdff; font: 600 .78rem "JetBrains Mono", monospace; letter-spacing: .08em; margin-bottom: .9rem; }
+.feature-card h3 { font-size: 1.2rem; }
+.feature-card p { line-height: 1.7; }
+.landing-note { max-width: 1040px; margin: 1.5rem auto; padding: 1rem 1.2rem; display: flex; flex-wrap: wrap; gap: .35rem .7rem; border-left: 3px solid #8799e8; background: rgba(24,38,61,.7); border-radius: 0 10px 10px 0; color: #dce5f5; }
+.landing-note span { color: #bac7dc; }
+@media (max-width: 760px) {
+  .landing-hero { padding: 3rem 1.2rem; }
+  .landing-note { display: block; }
+}
