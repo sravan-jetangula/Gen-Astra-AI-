@@ -35,9 +35,9 @@ Run from the repository root:
 5. Start the app with `python -m streamlit run app.py`.
 6. Open http://localhost:8501 and use **Create account**.
 
-The AI analysis and code assistant use xAI Grok when `XAI_API_KEY` is configured (default model: `grok-4.7`). Set the key in your environment or hosting secret manager. A full review requests intent, findings, optimized code and a model-written summary in one provider call. If no xAI key is configured, the app can use `GROQ_API_KEY` with `GROQ_MODEL` as a compatibility provider. The dashboard reports provider configuration and Docker sandbox readiness. Provider credentials are never stored in source code.
+The AI analysis and code assistant use xAI Grok when `XAI_API_KEY` is configured (default model: `grok-4.7`). Set the key in your environment or hosting secret manager. A full review requests intent, findings, optimized code and a model-written summary in one provider call. If no xAI key is configured, the app uses `GROQ_API_KEY` with `GROQ_MODEL` as a compatibility provider. If Groq returns a structured project/organization model-permission 403, the app makes one retry using `GROQ_FALLBACK_MODEL` (default `openai/gpt-oss-20b`). The fallback must also be enabled for the Groq key's project; if both models are blocked, a clear permissions message is shown. The dashboard reports provider configuration and Docker sandbox readiness. Provider credentials are never stored in source code.
 
-Code execution requires a working Docker daemon and the `gen-astra-sandbox:latest` image on the same host that runs Streamlit. Many managed app hosts do not expose a Docker daemon; on those hosts, execution will remain safely unavailable until a separate sandbox service is configured. PDF export does not require Docker.
+Code execution requires a working Docker daemon and the `gen-astra-sandbox:latest` image on the same host that runs Streamlit. Managed Streamlit hosts commonly do not expose a Docker daemon. On those hosts, execution remains safely unavailable; install the app on a Docker-capable server or integrate a separately hosted isolated sandbox service. Do not replace this with unsandboxed `subprocess` execution. PDF export does not require Docker.
 
 Never put API keys in source code or commit them to Git.
 
@@ -50,8 +50,11 @@ Install Docker Desktop and build the sandbox image with `docker build -f Dockerf
 Docker isolation reduces risk but is not a guarantee against container escapes. Do not expose the Docker socket to an untrusted app container. Public execution should move to a dedicated isolated service or microVM pool.
 
 ## Configuration
-- `GROQ_API_KEY`: Groq API key.
-- `GROQ_MODEL`: Optional model override.
+- `XAI_API_KEY`: xAI API key; when present, Grok is used first.
+- `XAI_MODEL`: Optional Grok model override (default `grok-4.7`).
+- `GROQ_API_KEY`: Groq compatibility API key when xAI is not configured.
+- `GROQ_MODEL`: Primary Groq model (default `openai/gpt-oss-120b`).
+- `GROQ_FALLBACK_MODEL`: One-time fallback after a model-permission 403 (default `openai/gpt-oss-20b`). It must be allowed by the same project.
 - `GENASTRA_SANDBOX_IMAGE`: Optional Docker image tag.
 
 ## Tests
