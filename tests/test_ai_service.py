@@ -36,8 +36,6 @@ class AIServiceTests(unittest.TestCase):
         self.assertIsNone(service.analyze_full_code("print(1)", "python"))
         self.assertIn("valid JSON", service.last_error)
 
-if __name__ == "__main__":
-    unittest.main()
 
     def test_groq_retries_project_blocked_model_with_fallback(self):
         from unittest.mock import patch
@@ -80,3 +78,6 @@ if __name__ == "__main__":
         self.assertIn("not an invalid-key error", service.last_error)
         self.assertIn("selected Groq project", service.last_error)
         self.assertNotIn("API key is invalid", service.last_error)
+
+if __name__ == "__main__":
+    unittest.main()
