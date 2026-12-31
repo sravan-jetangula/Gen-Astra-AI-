@@ -38,3 +38,45 @@ class AIServiceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_groq_retries_project_blocked_model_with_fallback(self):
+        from unittest.mock import patch
+
+        class PermissionError(Exception):
+            status_code = 403
+            body = {"error": {"code": "model_permission_blocked_project"}}
+
+        success = SimpleNamespace(choices=[SimpleNamespace(
+            message=SimpleNamespace(content="fallback response", refusal=None)
+        )])
+        completions = SimpleNamespace(create=Mock(side_effect=[PermissionError("blocked"), success]))
+        service = AIService.__new__(AIService)
+        service.provider = "Groq"
+        service.model = "openai/gpt-oss-120b"
+        service.last_error = None
+        service.last_error_code = None
+        service.client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+
+        with patch("services.ai_service._get_setting", return_value="openai/gpt-oss-20b"):
+            result = service._complete([{"role": "user", "content": "hello"}])
+
+        self.assertEqual(result, "fallback response")
+        self.assertEqual(service.model, "openai/gpt-oss-20b")
+        self.assertEqual(completions.create.call_count, 2)
+        self.assertEqual(completions.create.call_args_list[1].kwargs["model"], "openai/gpt-oss-20b")
+
+    def test_groq_project_permission_error_is_not_misreported_as_invalid_key(self):
+        class PermissionError(Exception):
+            status_code = 403
+            body = {"error": {"code": "model_permission_blocked_project"}}
+
+        service = AIService.__new__(AIService)
+        service.provider = "Groq"
+        service.model = "openai/gpt-oss-120b"
+        service.last_error = None
+        service.last_error_code = None
+        service._set_provider_error(PermissionError("model blocked"))
+
+        self.assertIn("not an invalid-key error", service.last_error)
+        self.assertIn("selected Groq project", service.last_error)
+        self.assertNotIn("API key is invalid", service.last_error)
